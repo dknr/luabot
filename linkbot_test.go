@@ -44,7 +44,7 @@ func (s *stubHTTP) get(l *lua.State) int {
 			l.Pop(1) // headers table
 		}
 	}
-	if strings.Contains(s.lastURL, ".png") || strings.Contains(s.lastURL, "pbs.twimg") {
+	if strings.Contains(s.lastURL, ".png") || strings.Contains(s.lastURL, "pbs.twimg") || strings.Contains(s.lastURL, "i.ytimg.com") {
 		// Image fetch: return fake bytes so prepare_image can upload them.
 		l.CreateTable(0, 4)
 		pushIntField(l, -1, "status", 200)
@@ -303,6 +303,47 @@ func TestLinkbotEmbedsImage(t *testing.T) {
 	}
 	if len(botStub.images) != 0 {
 		t.Errorf("bot.send_image calls = %d, want 0 (single message)", len(botStub.images))
+	}
+}
+
+const ytFixture = `<html><head>
+<meta property="og:title" content="Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)"/>
+<meta property="og:description" content="The official video for “Never Gonna Give You Up” by Rick Astley. ..."/>
+<meta property="og:image" content="https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"/>
+<meta property="og:url" content="https://www.youtube.com/watch?v=dQw4w9WgXcQ&amp;list=RDdQw4w9WgXcQ"/>
+</head><body><script>{"uploadDate":"2009-10-24T23:57:33-07:00","lengthSeconds":"213"}</script></body></html>`
+
+func TestLinkbotYouTubePreview(t *testing.T) {
+	e := testEngine()
+	ss := loadLinkbot(t, e)
+	link := "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ"
+	httpStub := &stubHTTP{status: 200, finalURL: link, body: ytFixture}
+	botStub := &stubBot{uploadOK: true}
+	overrideFn(ss.l, "http", "get", httpStub.get)
+	overrideFn(ss.l, "bot", "reply", botStub.reply)
+	overrideFn(ss.l, "bot", "upload", botStub.upload)
+	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+
+	evt := makeMessageEvent(link)
+	e.track(evt)
+	e.dispatch(ss, "_message_handlers", context.Background(), evt)
+	e.untrack(evt)
+
+	if botStub.calls != 1 {
+		t.Fatalf("bot.reply calls = %d, want 1", botStub.calls)
+	}
+	// list= stripped from the link, uploadDate (-07:00) shown as MST, duration from lengthSeconds.
+	if !strings.Contains(botStub.lastFormatted, `<a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ">`) {
+		t.Errorf("formatted_body missing cleaned watch link: %q", botStub.lastFormatted)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<small>2009-10-24 23:57 MST · 3:33</small>`) {
+		t.Errorf("formatted_body missing timestamp/duration line: %q", botStub.lastFormatted)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded">`) {
+		t.Errorf("formatted_body missing embedded thumbnail: %q", botStub.lastFormatted)
+	}
+	if len(botStub.uploads) != 1 || botStub.uploads[0].filename != "image.jpg" {
+		t.Errorf("uploads = %+v, want one image.jpg", botStub.uploads)
 	}
 }
 

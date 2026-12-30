@@ -6,7 +6,7 @@
 -- matching is unimplemented), so this script uses only plain string.find
 -- and string.sub scanning.
 
-local ALLOWED = { "github.com", "x.com" }
+local ALLOWED = { "github.com", "x.com", "youtube.com", "youtu.be" }
 
 local TRACKING = {
   utm = true, utm_source = true, utm_medium = true, utm_campaign = true,
@@ -15,6 +15,8 @@ local TRACKING = {
   mc_cid = true, mc_eid = true, igshid = true, igsh = true,
 }
 local X_TRACKING = { s = true, t = true }
+-- YouTube share/mix params that do not identify the video itself.
+local YT_TRACKING = { list = true, si = true, feature = true }
 
 local function is_allowed(host)
   host = (host or ""):lower()
@@ -31,13 +33,21 @@ local function is_x(host)
   return host == "x.com" or host:sub(-6) == ".x.com"
 end
 
+local function is_youtube(host)
+  host = (host or ""):lower()
+  return host == "youtube.com" or host == "youtu.be"
+      or host:sub(-12) == ".youtube.com" or host:sub(-8) == ".youtu.be"
+end
+
 local function clean_url(raw)
   local parts = url.parse(raw)
   if not parts then return raw end
   local query = {}
   for key, vals in pairs(parts.query) do
     local k = key:lower()
-    if not TRACKING[k] and not (is_x(parts.hostname) and X_TRACKING[k]) then
+    if not TRACKING[k]
+       and not (is_x(parts.hostname) and X_TRACKING[k])
+       and not (is_youtube(parts.hostname) and YT_TRACKING[k]) then
       query[key] = vals
     end
   end
@@ -174,11 +184,11 @@ local function extract_og(html)
   local pos = 1
   while true do
     local s, e = html:find("<meta", pos, true)
-    if not s then return meta end
+    if not s then break end
     local nxt = html:sub(e + 1, e + 1)
     if nxt == " " or nxt == "\t" or nxt == "\n" or nxt == "\r" then
       local close = html:find(">", e + 1, true)
-      if not close then return meta end
+      if not close then break end
       local tag = html:sub(s, close - 1)
       local key = attr(tag, "property") or attr(tag, "name")
       local content = attr(tag, "content")
@@ -202,6 +212,23 @@ local function extract_og(html)
       pos = e + 1
     end
   end
+  -- YouTube embeds uploadDate/lengthSeconds in page JSON, not meta tags.
+  local function json_field(needle)
+    local s = html:find(needle, 1, true)
+    if not s then return nil end
+    local start = s + #needle
+    local stop = html:find('"', start, true)
+    if not stop then return nil end
+    return html:sub(start, stop - 1)
+  end
+  if not meta.published then
+    meta.published = json_field('"uploadDate":"')
+  end
+  local secs = tonumber(json_field('"lengthSeconds":"'))
+  if secs then
+    meta.duration = math.floor(secs / 60) .. ":" .. string.format("%02d", secs % 60)
+  end
+  return meta
 end
 
 local function fetch_og(link)
@@ -212,7 +239,7 @@ local function fetch_og(link)
   -- for either UA.
   local resp = http.get(link, {
     timeout = 10,
-    max_bytes = 2 * 1024 * 1024,
+    max_bytes = 8 * 1024 * 1024, -- YouTube watch pages exceed 2 MiB
     allow_hosts = ALLOWED,
     headers = { ["User-Agent"] = "Discordbot/2.0" },
   })
@@ -283,14 +310,23 @@ end
 local function pad(n, w) return ("%0" .. w .. "d"):format(n) end
 
 -- "2022-07-11T22:23:10.000Z" -> "2022-07-11 15:23 MST". Arizona observes
--- MST (UTC-7) year-round, no daylight saving. Other shapes pass through.
+-- MST (UTC-7) year-round, no daylight saving. Accepts a trailing "Z" or
+-- numeric offset ("-07:00"). Other shapes pass through.
 local function format_timestamp(s)
   -- ISO 8601 "YYYY-MM-DDTHH:MM..." at fixed positions (no string patterns).
   if #s >= 16 and s:sub(5, 5) == "-" and s:sub(8, 8) == "-" and s:sub(11, 11) == "T" and s:sub(14, 14) == ":" then
     local y, m, d = tonumber(s:sub(1, 4)), tonumber(s:sub(6, 7)), tonumber(s:sub(9, 10))
     local hh, mm = tonumber(s:sub(12, 13)), tonumber(s:sub(15, 16))
     if y and m and d and hh and mm then
-    local minutes = days_from_civil(y, m, d) * 1440 + hh * 60 + mm - 7 * 60
+    local offset = 0
+    if #s >= 25 and (s:sub(20, 20) == "+" or s:sub(20, 20) == "-") then
+      local oh, om = tonumber(s:sub(21, 22)), tonumber(s:sub(24, 25))
+      if oh and om then
+        offset = oh * 60 + om
+        if s:sub(20, 20) == "-" then offset = -offset end
+      end
+    end
+    local minutes = days_from_civil(y, m, d) * 1440 + hh * 60 + mm - offset - 7 * 60
     local days = math.floor(minutes / 1440)
     local mins = minutes - days * 1440
     local yy, mm, dd = civil_from_days(days)
@@ -307,8 +343,11 @@ local function format_preview(meta)
     parts[#parts + 1] = '<a href="' .. escape_html(meta.url or "") .. '">'
       .. escape_html(meta.title) .. "</a>"
   end
-  if nonempty(meta.published) then
-    parts[#parts + 1] = "<small>" .. escape_html(format_timestamp(meta.published)) .. "</small>"
+  if nonempty(meta.published) or nonempty(meta.duration) then
+    local bits = {}
+    if nonempty(meta.published) then bits[#bits + 1] = format_timestamp(meta.published) end
+    if nonempty(meta.duration) then bits[#bits + 1] = meta.duration end
+    parts[#parts + 1] = "<small>" .. escape_html(table.concat(bits,  " · " )) .. "</small>"
   end
   if nonempty(meta.description) then
     parts[#parts + 1] = "<blockquote>" .. escape_html(meta.description) .. "</blockquote>"
@@ -319,10 +358,19 @@ local function format_preview(meta)
   return table.concat(parts, "\n")
 end
 
+local function meta_line(meta)
+  local bits = {}
+  if nonempty(meta.published) then bits[#bits + 1] = format_timestamp(meta.published) end
+  if nonempty(meta.duration) then bits[#bits + 1] = meta.duration end
+  if #bits > 0 then return table.concat(bits,  " · " ) end
+  return nil
+end
+
 local function plain_preview(meta)
   local parts = {}
   if nonempty(meta.title) then parts[#parts + 1] = meta.title end
-  if nonempty(meta.published) then parts[#parts + 1] = format_timestamp(meta.published) end
+  local line = meta_line(meta)
+  if line then parts[#parts + 1] = line end
   if nonempty(meta.description) then parts[#parts + 1] = meta.description end
   if nonempty(meta.url) then parts[#parts + 1] = meta.url end
   return table.concat(parts, "\n")
