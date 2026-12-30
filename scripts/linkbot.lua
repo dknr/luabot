@@ -201,6 +201,10 @@ local function extract_og(html)
           meta.description = content
         elseif key == "og:image" and not meta.image then
           meta.image = content
+        elseif key == "og:image:width" and not meta.image_width then
+          meta.image_width = tonumber(content)
+        elseif key == "og:image:height" and not meta.image_height then
+          meta.image_height = tonumber(content)
         elseif key == "og:url" and not meta.url then
           meta.url = content
         elseif (key == "article:published_time" or key == "og:published_time") and not meta.published then
@@ -337,6 +341,26 @@ local function format_timestamp(s)
   return s
 end
 
+-- Cap thumbnails at MAX_IMAGE_HEIGHT. When og:image dimensions are known,
+-- scale down preserving aspect ratio; otherwise set only height (browsers
+-- and clients use it as a max-height, keeping the natural aspect ratio).
+local MAX_IMAGE_HEIGHT = 160
+
+local function image_tag(meta)
+  local attrs = ' src="' .. escape_html(meta.image) .. '"'
+  local w, h = meta.image_width, meta.image_height
+  if w and h and w > 0 and h > 0 then
+    if h > MAX_IMAGE_HEIGHT then
+      w = math.floor(w * MAX_IMAGE_HEIGHT / h)
+      h = MAX_IMAGE_HEIGHT
+    end
+    attrs = attrs .. ' width="' .. w .. '" height="' .. h .. '"'
+  else
+    attrs = attrs .. ' height="' .. MAX_IMAGE_HEIGHT .. '"'
+  end
+  return "<img" .. attrs .. ">"
+end
+
 local function format_preview(meta)
   local parts = {}
   if nonempty(meta.title) then
@@ -353,7 +377,7 @@ local function format_preview(meta)
     parts[#parts + 1] = "<blockquote>" .. escape_html(meta.description) .. "</blockquote>"
   end
   if nonempty(meta.image) then
-    parts[#parts + 1] = '<img src="' .. escape_html(meta.image) .. '">'
+    parts[#parts + 1] = image_tag(meta)
   end
   return table.concat(parts, "\n")
 end

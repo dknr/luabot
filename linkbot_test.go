@@ -173,7 +173,7 @@ func TestLinkbotGitHubPreview(t *testing.T) {
 	if !strings.Contains(botStub.lastFormatted, `<blockquote>A repo &amp; description</blockquote>`) {
 		t.Errorf("formatted_body missing blockquote: %q", botStub.lastFormatted)
 	}
-	if !strings.Contains(botStub.lastFormatted, `<img src="https://github.com/img.png">`) {
+	if !strings.Contains(botStub.lastFormatted, `<img src="https://github.com/img.png" height="160">`) {
 		t.Errorf("formatted_body missing og:image: %q", botStub.lastFormatted)
 	}
 	if got := httpStub.lastHeaders["User-Agent"]; got != "Discordbot/2.0" {
@@ -193,6 +193,8 @@ const xFixture = `<html><head>
 <meta property="og:title" content="Barack Obama (@BarackObama) on X"/>
 <meta property="og:description" content="&quot;No one is born hating another person because of the color of his skin or his background or his religion...&quot;"/>
 <meta property="og:image" content="https://pbs.twimg.com/media/DHEXH7RV0AAUwKj?format=webp&amp;name=large"/>
+<meta property="og:image:width" content="1200"/>
+<meta property="og:image:height" content="630"/>
 <meta property="og:url" content="https://x.com/BarackObama/status/896523232098078720"/>
 <meta property="article:published_time" content="2022-07-11T22:23:10.000Z"/>
 </head></html>`
@@ -222,7 +224,7 @@ func TestLinkbotXPreview(t *testing.T) {
 	if !strings.Contains(botStub.lastFormatted, `<blockquote>&quot;No one is born hating another person because of the color of his skin or his background or his religion...&quot;</blockquote>`) {
 		t.Errorf("formatted_body missing tweet text blockquote: %q", botStub.lastFormatted)
 	}
-	if !strings.Contains(botStub.lastFormatted, `<img src="https://pbs.twimg.com/media/DHEXH7RV0AAUwKj?format=webp&amp;name=large">`) {
+	if !strings.Contains(botStub.lastFormatted, `<img src="https://pbs.twimg.com/media/DHEXH7RV0AAUwKj?format=webp&amp;name=large" width="304" height="160">`) {
 		t.Errorf("formatted_body missing og:image: %q", botStub.lastFormatted)
 	}
 	if !strings.Contains(botStub.lastBody, "No one is born hating") {
@@ -289,7 +291,7 @@ func TestLinkbotEmbedsImage(t *testing.T) {
 	if botStub.calls != 1 {
 		t.Fatalf("bot.reply calls = %d, want 1", botStub.calls)
 	}
-	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded">`) {
+	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded" width="304" height="160">`) {
 		t.Errorf("formatted_body should embed the uploaded image inline: %q", botStub.lastFormatted)
 	}
 	if strings.Contains(botStub.lastFormatted, "pbs.twimg") {
@@ -310,6 +312,8 @@ const ytFixture = `<html><head>
 <meta property="og:title" content="Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)"/>
 <meta property="og:description" content="The official video for “Never Gonna Give You Up” by Rick Astley. ..."/>
 <meta property="og:image" content="https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"/>
+<meta property="og:image:width" content="1280"/>
+<meta property="og:image:height" content="720"/>
 <meta property="og:url" content="https://www.youtube.com/watch?v=dQw4w9WgXcQ&amp;list=RDdQw4w9WgXcQ"/>
 </head><body><script>{"uploadDate":"2009-10-24T23:57:33-07:00","lengthSeconds":"213"}</script></body></html>`
 
@@ -339,7 +343,7 @@ func TestLinkbotYouTubePreview(t *testing.T) {
 	if !strings.Contains(botStub.lastFormatted, `<small>2009-10-24 23:57 MST · 3:33</small>`) {
 		t.Errorf("formatted_body missing timestamp/duration line: %q", botStub.lastFormatted)
 	}
-	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded">`) {
+	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded" width="284" height="160">`) {
 		t.Errorf("formatted_body missing embedded thumbnail: %q", botStub.lastFormatted)
 	}
 	if len(botStub.uploads) != 1 || botStub.uploads[0].filename != "image.jpg" {
