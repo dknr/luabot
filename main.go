@@ -17,7 +17,21 @@ import (
 func main() {
 	configPath := flag.String("config", "config.json", "path to the configuration file")
 	scriptsDir := flag.String("scripts", "scripts", "directory containing .lua scripts")
+	debugScript := flag.String("debug-script", "", "debug harness: load only this script and dispatch one message, then exit (no login)")
+	debugMessage := flag.String("debug-message", "", "debug harness: message body to dispatch to -debug-script")
 	flag.Parse()
+
+	if *debugScript != "" {
+		if *debugMessage == "" {
+			fmt.Fprintln(os.Stderr, "-debug-script requires -debug-message")
+			os.Exit(2)
+		}
+		if err := runDebugScript(*debugScript, *debugMessage); err != nil {
+			fmt.Fprintf(os.Stderr, "debug harness: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	cfg, sections, err := LoadConfig(*configPath)
 	if err != nil {

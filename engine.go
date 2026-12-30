@@ -268,12 +268,14 @@ func (e *Engine) pushEventTable(l *lua.State, evt *event.Event) {
 func (e *Engine) registerAPIs(ss *scriptState) {
 	l := ss.l
 	// bot
-	l.CreateTable(0, 4)
+	l.CreateTable(0, 6)
 	lua.SetFunctions(l, []lua.RegistryFunction{
 		{Name: "reply", Function: ss.botReply},
 		{Name: "send", Function: ss.botSend},
 		{Name: "react", Function: ss.botReact},
 		{Name: "join", Function: ss.botJoin},
+		{Name: "upload", Function: ss.botUpload},
+		{Name: "send_image", Function: ss.botSendImage},
 	}, 0)
 	userID := ""
 	if ss.engine.bot != nil && ss.engine.bot.Client() != nil {

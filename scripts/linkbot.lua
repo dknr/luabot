@@ -94,7 +94,51 @@ local function replace_plain(s, needle, repl)
   end
 end
 
+local function utf8_encode(n)
+  if n < 0x80 then return string.char(n) end
+  if n < 0x800 then
+    return string.char(0xC0 + math.floor(n / 64), 0x80 + n % 64)
+  end
+  if n < 0x10000 then
+    return string.char(0xE0 + math.floor(n / 4096), 0x80 + math.floor(n / 64) % 64, 0x80 + n % 64)
+  end
+  return string.char(0xF0 + math.floor(n / 262144), 0x80 + math.floor(n / 4096) % 64,
+    0x80 + math.floor(n / 64) % 64, 0x80 + n % 64)
+end
+
+local function decode_numeric(s)
+  local out, pos = {}, 1
+  while true do
+    local s0 = s:find("&#", pos, true)
+    if not s0 then
+      out[#out + 1] = s:sub(pos)
+      return table.concat(out)
+    end
+    local close = s:find(";", s0 + 2, true)
+    if not close or close - s0 > 8 then
+      out[#out + 1] = s:sub(pos, s0 + 1) -- not an entity; keep "&#" literally
+      pos = s0 + 2
+    else
+      local code = s:sub(s0 + 2, close - 1)
+      local n
+      if code:sub(1, 1) == "x" or code:sub(1, 1) == "X" then
+        n = tonumber(code:sub(2), 16)
+      else
+        n = tonumber(code, 10)
+      end
+      if n then
+        out[#out + 1] = s:sub(pos, s0 - 1)
+        out[#out + 1] = utf8_encode(n)
+      else
+        out[#out + 1] = s:sub(pos, close) -- malformed; keep as-is
+      end
+      pos = close + 1
+    end
+  end
+end
+
 local function unescape(s)
+  s = decode_numeric(s)
   -- Decode specific entities first, &amp; last, so "&amp;lt;" becomes
   -- "&lt;" (one level) rather than "<".
   s = replace_plain(s, "&#39;", "'")
@@ -149,6 +193,8 @@ local function extract_og(html)
           meta.image = content
         elseif key == "og:url" and not meta.url then
           meta.url = content
+        elseif (key == "article:published_time" or key == "og:published_time") and not meta.published then
+          meta.published = content
         end
       end
       pos = close + 1
@@ -159,10 +205,16 @@ local function extract_og(html)
 end
 
 local function fetch_og(link)
+  -- X only serves og:* tags to recognized link-unfurler user agents; a
+  -- generic bot UA gets the bare JS app shell with no metadata. The
+  -- Discordbot UA additionally includes the tweet text in og:description
+  -- (facebookexternalhit leaves it empty). GitHub returns the same tags
+  -- for either UA.
   local resp = http.get(link, {
     timeout = 10,
     max_bytes = 2 * 1024 * 1024,
     allow_hosts = ALLOWED,
+    headers = { ["User-Agent"] = "Discordbot/2.0" },
   })
   if not resp then
     log.debug("linkbot: fetch failed for", link)
@@ -198,24 +250,133 @@ local function escape_html(s)
   return table.concat(out)
 end
 
+local function nonempty(v)
+  return v ~= nil and v ~= ""
+end
+
+-- Convert a civil date to days since 1970-01-01 (Howard Hinnant's algorithm).
+local function days_from_civil(y, m, d)
+  if m <= 2 then y = y - 1 end
+  local era = math.floor(y / 400)
+  local yoe = y - era * 400
+  local mp = (m + 9) % 12
+  local doy = math.floor((153 * mp + 2) / 5) + d - 1
+  local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+  return era * 146097 + doe - 719468
+end
+
+-- Inverse of days_from_civil.
+local function civil_from_days(z)
+  z = z + 719468
+  local era = math.floor(z / 146097)
+  local doe = z - era * 146097
+  local yoe = math.floor((doe - math.floor(doe / 1460) + math.floor(doe / 36524) - math.floor(doe / 146096)) / 365)
+  local y = yoe + era * 400
+  local doy = doe - (365 * yoe + math.floor(yoe / 4) - math.floor(yoe / 100))
+  local mp = math.floor((5 * doy + 2) / 153)
+  local d = doy - math.floor((153 * mp + 2) / 5) + 1
+  local m = mp < 10 and mp + 3 or mp - 9
+  if m <= 2 then y = y + 1 end
+  return y, m, d
+end
+
+local function pad(n, w) return ("%0" .. w .. "d"):format(n) end
+
+-- "2022-07-11T22:23:10.000Z" -> "2022-07-11 15:23 MST". Arizona observes
+-- MST (UTC-7) year-round, no daylight saving. Other shapes pass through.
+local function format_timestamp(s)
+  -- ISO 8601 "YYYY-MM-DDTHH:MM..." at fixed positions (no string patterns).
+  if #s >= 16 and s:sub(5, 5) == "-" and s:sub(8, 8) == "-" and s:sub(11, 11) == "T" and s:sub(14, 14) == ":" then
+    local y, m, d = tonumber(s:sub(1, 4)), tonumber(s:sub(6, 7)), tonumber(s:sub(9, 10))
+    local hh, mm = tonumber(s:sub(12, 13)), tonumber(s:sub(15, 16))
+    if y and m and d and hh and mm then
+    local minutes = days_from_civil(y, m, d) * 1440 + hh * 60 + mm - 7 * 60
+    local days = math.floor(minutes / 1440)
+    local mins = minutes - days * 1440
+    local yy, mm, dd = civil_from_days(days)
+    return pad(yy, 4) .. "-" .. pad(mm, 2) .. "-" .. pad(dd, 2) .. " "
+      .. pad(math.floor(mins / 60), 2) .. ":" .. pad(mins % 60, 2) .. " MST"
+    end
+  end
+  return s
+end
+
 local function format_preview(meta)
   local parts = {}
-  if meta.title then
+  if nonempty(meta.title) then
     parts[#parts + 1] = '<a href="' .. escape_html(meta.url or "") .. '">'
       .. escape_html(meta.title) .. "</a>"
   end
-  if meta.description then
+  if nonempty(meta.published) then
+    parts[#parts + 1] = "<small>" .. escape_html(format_timestamp(meta.published)) .. "</small>"
+  end
+  if nonempty(meta.description) then
     parts[#parts + 1] = "<blockquote>" .. escape_html(meta.description) .. "</blockquote>"
+  end
+  if nonempty(meta.image) then
+    parts[#parts + 1] = '<img src="' .. escape_html(meta.image) .. '">'
   end
   return table.concat(parts, "\n")
 end
 
 local function plain_preview(meta)
   local parts = {}
-  if meta.title then parts[#parts + 1] = meta.title end
-  if meta.description then parts[#parts + 1] = meta.description end
-  if meta.url then parts[#parts + 1] = meta.url end
+  if nonempty(meta.title) then parts[#parts + 1] = meta.title end
+  if nonempty(meta.published) then parts[#parts + 1] = format_timestamp(meta.published) end
+  if nonempty(meta.description) then parts[#parts + 1] = meta.description end
+  if nonempty(meta.url) then parts[#parts + 1] = meta.url end
   return table.concat(parts, "\n")
+end
+
+local function image_name(raw)
+  local parts = url.parse(raw)
+  if not parts then return "image", "image/jpeg" end
+  local ext
+  local last_slash, pos = 0, 1
+  while true do
+    local s = parts.path:find("/", pos, true)
+    if not s then break end
+    last_slash, pos = s, s + 1
+  end
+  local dot = nil
+  pos = last_slash + 1
+  while true do
+    local s = parts.path:find(".", pos, true)
+    if not s then break end
+    dot, pos = s, s + 1
+  end
+  if dot then ext = parts.path:sub(dot + 1) end
+  if not ext and parts.query and parts.query.format then
+    ext = parts.query.format[1]
+  end
+  ext = (ext or "jpg"):lower()
+  local types = { webp = "image/webp", jpg = "image/jpeg", jpeg = "image/jpeg",
+                  png = "image/png", gif = "image/gif" }
+  local ctype = types[ext] or "image/jpeg"
+  if ext == "jpg" or ext == "jpeg" then ext = "jpg" end
+  return "image." .. ext, ctype
+end
+
+-- Fetch og:image and upload it to the homeserver. Returns mxc, filename,
+-- content_type on success, or nil on failure (caller then falls back to a
+-- hotlinked <img> in the preview).
+local function prepare_image(image_url)
+  local resp = http.get(image_url, {
+    timeout = 10,
+    max_bytes = 5 * 1024 * 1024,
+    headers = { ["User-Agent"] = "Discordbot/2.0" },
+  })
+  if not resp or resp.status ~= 200 or resp.body == "" then
+    log.debug("linkbot: image fetch failed for", image_url)
+    return nil
+  end
+  local filename, ctype = image_name(image_url)
+  local mxc, err = bot.upload(resp.body, filename, ctype)
+  if not mxc then
+    log.debug("linkbot: image upload failed:", err)
+    return nil
+  end
+  return mxc, filename, ctype
 end
 
 on_message(function(evt)
@@ -223,6 +384,10 @@ on_message(function(evt)
   if not link then return end
   local meta = fetch_og(link)
   if not meta then return end
+  if nonempty(meta.image) then
+    local mxc = prepare_image(meta.image)
+    if mxc then meta.image = mxc end -- embed inline via mxc://, one message
+  end
   local body = plain_preview(meta)
   local formatted = format_preview(meta)
   if body == "" then return end

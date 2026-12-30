@@ -12,7 +12,9 @@ exposes only generic primitives — no feature-specific functionality.
 - `bot.reply(evt, opts)` — threaded reply. `opts`: `body`, `formatted_body`,
   `format` (`"html"`), `msg_type` (`"text"`, `"notice"`, `"emote"`).
 - `bot.send(room_id, text | opts)`, `bot.react(room_id, event_id, emoji)`,
-  `bot.join(room_id)`. `bot.user_id` is the bot's own user ID.
+  `bot.join(room_id)`. `bot.upload(data, filename, content_type)` → MXC URI
+  and `bot.send_image(evt, mxc, filename, content_type)` for embedded images.
+  `bot.user_id` is the bot's own user ID.
 - `http.get(url, opts)` → `{status, final_url, body, headers}` or `nil, err`.
   `opts`: `timeout` (seconds, default 10), `max_bytes` (default 5 MiB),
   `allow_hosts` (redirects leaving the list are rejected), `headers`.
@@ -44,6 +46,16 @@ scan with `string.find(..., true)` and `string.sub`. See `scripts/linkbot.lua`.
 make build   # go build -tags goolm -o luabot .
 make test
 ./luabot -config config.json -scripts scripts
+```
+
+## Debug harness
+
+Run one script in isolation against a synthetic message — real `http`/`url`/`json`,
+`bot.*` calls printed to stdout instead of sent. No login or config needed:
+
+```sh
+./luabot -debug-script scripts/linkbot.lua \
+  -debug-message "https://x.com/NASA/status/1546621144358391808"
 ```
 
 Config is the standard ragecore JSON (`homeserver`, `user`, `password`,

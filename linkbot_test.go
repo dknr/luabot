@@ -16,9 +16,10 @@ type stubHTTP struct {
 	body     string
 	fail     bool
 
-	calls     int
-	lastURL   string
-	lastAllow []string
+	calls       int
+	lastURL     string
+	lastAllow   []string
+	lastHeaders map[string]string
 }
 
 func (s *stubHTTP) get(l *lua.State) int {
@@ -29,6 +30,30 @@ func (s *stubHTTP) get(l *lua.State) int {
 			s.lastAllow = stringSliceFromTable(l, -1)
 			l.Pop(1)
 		}
+		if getTableField(l, 2, "headers") {
+			s.lastHeaders = map[string]string{}
+			l.PushNil()
+			for l.Next(-2) {
+				if k, ok := l.ToString(-2); ok {
+					if v, ok := l.ToString(-1); ok {
+						s.lastHeaders[k] = v
+					}
+				}
+				l.Pop(1)
+			}
+			l.Pop(1) // headers table
+		}
+	}
+	if strings.Contains(s.lastURL, ".png") || strings.Contains(s.lastURL, "pbs.twimg") {
+		// Image fetch: return fake bytes so prepare_image can upload them.
+		l.CreateTable(0, 4)
+		pushIntField(l, -1, "status", 200)
+		pushStringField(l, -1, "final_url", s.lastURL)
+		pushStringField(l, -1, "body", "FAKE-IMAGE-BYTES")
+		l.PushString("headers")
+		l.CreateTable(0, 0)
+		l.SetTable(-3)
+		return 1
 	}
 	if s.fail {
 		l.PushNil()
@@ -52,6 +77,37 @@ type stubBot struct {
 	lastFormatted string
 	lastFormat    string
 	lastMsgType   string
+
+	uploadOK bool // false by default: prepare_image falls back to hotlink
+	uploads  []uploadCall
+	images   []imageCall
+}
+
+type uploadCall struct {
+	filename, ctype string
+	bytes           int
+}
+
+type imageCall struct {
+	mxc, filename, ctype string
+}
+
+func (s *stubBot) upload(l *lua.State) int {
+	data, _ := l.ToString(1)
+	s.uploads = append(s.uploads, uploadCall{lua.CheckString(l, 2), lua.CheckString(l, 3), len(data)})
+	if !s.uploadOK {
+		l.PushNil()
+		l.PushString("upload disabled in stub")
+		return 2
+	}
+	l.PushString("mxc://example.org/embedded")
+	return 1
+}
+
+func (s *stubBot) sendImage(l *lua.State) int {
+	s.images = append(s.images, imageCall{lua.CheckString(l, 2), lua.CheckString(l, 3), lua.CheckString(l, 4)})
+	l.PushBoolean(true)
+	return 1
 }
 
 func (s *stubBot) reply(l *lua.State) int {
@@ -61,13 +117,6 @@ func (s *stubBot) reply(l *lua.State) int {
 	s.lastFormat, _ = getStringField(l, 2, "format")
 	s.lastMsgType, _ = getStringField(l, 2, "msg_type")
 	return 0
-}
-
-func overrideFn(l *lua.State, tableName, field string, fn lua.Function) {
-	l.Global(tableName)
-	l.PushGoFunction(fn)
-	l.SetField(-2, field)
-	l.Pop(1)
 }
 
 func loadLinkbot(t *testing.T, e *Engine) *scriptState {
@@ -97,14 +146,16 @@ func TestLinkbotGitHubPreview(t *testing.T) {
 	botStub := &stubBot{}
 	overrideFn(ss.l, "http", "get", httpStub.get)
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
+	overrideFn(ss.l, "bot", "upload", botStub.upload)
+	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 
 	evt := makeMessageEvent("check out https://github.com/foo/bar")
 	e.track(evt)
 	e.dispatch(ss, "_message_handlers", context.Background(), evt)
 	e.untrack(evt)
 
-	if httpStub.calls != 1 {
-		t.Fatalf("http.get calls = %d, want 1", httpStub.calls)
+	if httpStub.calls != 2 {
+		t.Fatalf("http.get calls = %d, want 2 (page + image)", httpStub.calls)
 	}
 	if !contains(httpStub.lastAllow, "github.com") || !contains(httpStub.lastAllow, "x.com") {
 		t.Errorf("allow_hosts = %v", httpStub.lastAllow)
@@ -122,8 +173,136 @@ func TestLinkbotGitHubPreview(t *testing.T) {
 	if !strings.Contains(botStub.lastFormatted, `<blockquote>A repo &amp; description</blockquote>`) {
 		t.Errorf("formatted_body missing blockquote: %q", botStub.lastFormatted)
 	}
+	if !strings.Contains(botStub.lastFormatted, `<img src="https://github.com/img.png">`) {
+		t.Errorf("formatted_body missing og:image: %q", botStub.lastFormatted)
+	}
+	if got := httpStub.lastHeaders["User-Agent"]; got != "Discordbot/2.0" {
+		t.Errorf("User-Agent = %q, want Discordbot/2.0", got)
+	}
 	if botStub.lastFormat != "html" || botStub.lastMsgType != "notice" {
 		t.Errorf("format=%q msg_type=%q, want html/notice", botStub.lastFormat, botStub.lastMsgType)
+	}
+}
+
+// X fixture mirrors a real fetch with the Discordbot UA: og:title is just
+// the author, og:description carries the tweet text, og:image the photo.
+// Previously (generic UA) X served no og:* tags at all, so the preview
+// degenerated to the bare URL.
+const xFixture = `<html><head>
+<meta property="og:site_name" content="X (formerly Twitter)"/>
+<meta property="og:title" content="Barack Obama (@BarackObama) on X"/>
+<meta property="og:description" content="&quot;No one is born hating another person because of the color of his skin or his background or his religion...&quot;"/>
+<meta property="og:image" content="https://pbs.twimg.com/media/DHEXH7RV0AAUwKj?format=webp&amp;name=large"/>
+<meta property="og:url" content="https://x.com/BarackObama/status/896523232098078720"/>
+<meta property="article:published_time" content="2022-07-11T22:23:10.000Z"/>
+</head></html>`
+
+func TestLinkbotXPreview(t *testing.T) {
+	e := testEngine()
+	ss := loadLinkbot(t, e)
+	link := "https://x.com/BarackObama/status/896523232098078720?s=20&t=abc"
+	httpStub := &stubHTTP{status: 200, finalURL: link, body: xFixture}
+	botStub := &stubBot{}
+	overrideFn(ss.l, "http", "get", httpStub.get)
+	overrideFn(ss.l, "bot", "reply", botStub.reply)
+	overrideFn(ss.l, "bot", "upload", botStub.upload)
+	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+
+	evt := makeMessageEvent(link)
+	e.track(evt)
+	e.dispatch(ss, "_message_handlers", context.Background(), evt)
+	e.untrack(evt)
+
+	if botStub.calls != 1 {
+		t.Fatalf("bot.reply calls = %d, want 1", botStub.calls)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<a href="https://x.com/BarackObama/status/896523232098078720">Barack Obama (@BarackObama) on X</a>`) {
+		t.Errorf("formatted_body missing title link (tracking stripped): %q", botStub.lastFormatted)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<blockquote>&quot;No one is born hating another person because of the color of his skin or his background or his religion...&quot;</blockquote>`) {
+		t.Errorf("formatted_body missing tweet text blockquote: %q", botStub.lastFormatted)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<img src="https://pbs.twimg.com/media/DHEXH7RV0AAUwKj?format=webp&amp;name=large">`) {
+		t.Errorf("formatted_body missing og:image: %q", botStub.lastFormatted)
+	}
+	if !strings.Contains(botStub.lastBody, "No one is born hating") {
+		t.Errorf("plain body missing tweet text: %q", botStub.lastBody)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<small>2022-07-11 15:23 MST</small>`) {
+		t.Errorf("formatted_body missing timestamp: %q", botStub.lastFormatted)
+	}
+	// Timestamp sits directly after the title, before the description.
+	titleIdx := strings.Index(botStub.lastFormatted, "Barack Obama")
+	timeIdx := strings.Index(botStub.lastFormatted, "2022-07-11 15:23 MST")
+	descIdx := strings.Index(botStub.lastFormatted, "No one is born hating")
+	if titleIdx < 0 || timeIdx < 0 || descIdx < 0 || !(titleIdx < timeIdx && timeIdx < descIdx) {
+		t.Errorf("timestamp not between title and description: %q", botStub.lastFormatted)
+	}
+	if !strings.Contains(botStub.lastBody, "2022-07-11 15:23 MST") {
+		t.Errorf("plain body missing timestamp: %q", botStub.lastBody)
+	}
+}
+
+func TestLinkbotNumericEntities(t *testing.T) {
+	e := testEngine()
+	ss := loadLinkbot(t, e)
+	// X serves numeric entities (&#x27;, &#8212;) in og:description.
+	httpStub := &stubHTTP{status: 200, finalURL: "https://x.com/user/status/1", body: `<meta property="og:title" content="T"><meta property="og:description" content="It&#x27;s a &#8212; test">`}
+	botStub := &stubBot{}
+	overrideFn(ss.l, "http", "get", httpStub.get)
+	overrideFn(ss.l, "bot", "reply", botStub.reply)
+	overrideFn(ss.l, "bot", "upload", botStub.upload)
+	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+
+	evt := makeMessageEvent("https://x.com/user/status/1")
+	e.track(evt)
+	e.dispatch(ss, "_message_handlers", context.Background(), evt)
+	e.untrack(evt)
+
+	if botStub.calls != 1 {
+		t.Fatalf("bot.reply calls = %d, want 1", botStub.calls)
+	}
+	if !strings.Contains(botStub.lastBody, "It's a \u2014 test") {
+		t.Errorf("plain body missing decoded entities: %q", botStub.lastBody)
+	}
+	if strings.Contains(botStub.lastBody, "&#") {
+		t.Errorf("plain body still contains numeric entities: %q", botStub.lastBody)
+	}
+}
+
+func TestLinkbotEmbedsImage(t *testing.T) {
+	e := testEngine()
+	ss := loadLinkbot(t, e)
+	link := "https://x.com/BarackObama/status/896523232098078720?s=20&t=abc"
+	httpStub := &stubHTTP{status: 200, finalURL: link, body: xFixture}
+	botStub := &stubBot{uploadOK: true}
+	overrideFn(ss.l, "http", "get", httpStub.get)
+	overrideFn(ss.l, "bot", "reply", botStub.reply)
+	overrideFn(ss.l, "bot", "upload", botStub.upload)
+	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+
+	evt := makeMessageEvent(link)
+	e.track(evt)
+	e.dispatch(ss, "_message_handlers", context.Background(), evt)
+	e.untrack(evt)
+
+	if botStub.calls != 1 {
+		t.Fatalf("bot.reply calls = %d, want 1", botStub.calls)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded">`) {
+		t.Errorf("formatted_body should embed the uploaded image inline: %q", botStub.lastFormatted)
+	}
+	if strings.Contains(botStub.lastFormatted, "pbs.twimg") {
+		t.Errorf("embedded image should not also hotlink: %q", botStub.lastFormatted)
+	}
+	if httpStub.calls != 2 {
+		t.Errorf("http.get calls = %d, want 2 (page + image)", httpStub.calls)
+	}
+	if len(botStub.uploads) != 1 || botStub.uploads[0].filename != "image.webp" || botStub.uploads[0].ctype != "image/webp" {
+		t.Errorf("uploads = %+v, want one image.webp image/webp", botStub.uploads)
+	}
+	if len(botStub.images) != 0 {
+		t.Errorf("bot.send_image calls = %d, want 0 (single message)", len(botStub.images))
 	}
 }
 
@@ -134,6 +313,8 @@ func TestLinkbotSkipsDisallowed(t *testing.T) {
 	botStub := &stubBot{}
 	overrideFn(ss.l, "http", "get", httpStub.get)
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
+	overrideFn(ss.l, "bot", "upload", botStub.upload)
+	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 
 	evt := makeMessageEvent("https://evil.com/payload")
 	e.track(evt)
@@ -153,6 +334,8 @@ func TestLinkbotXCleansTrackingParams(t *testing.T) {
 	botStub := &stubBot{}
 	overrideFn(ss.l, "http", "get", httpStub.get)
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
+	overrideFn(ss.l, "bot", "upload", botStub.upload)
+	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -186,6 +369,8 @@ func TestLinkbotSkipsBadResponses(t *testing.T) {
 			botStub := &stubBot{}
 			overrideFn(ss.l, "http", "get", httpStub.get)
 			overrideFn(ss.l, "bot", "reply", botStub.reply)
+			overrideFn(ss.l, "bot", "upload", botStub.upload)
+			overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 
 			evt := makeMessageEvent("https://github.com/foo/bar")
 			e.track(evt)
