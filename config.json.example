@@ -1,0 +1,13 @@
+{
+  "homeserver": "https://matrix.example.org",
+  "user": "@bot:example.org",
+  "password": "change-me",
+  "recovery_key": "",
+  "database": "luabot.db",
+  "pickle_key": "luabot",
+  "luabot": {
+    "join": {
+      "whitelist": ["@dknr:caos.one"]
+    }
+  }
+}

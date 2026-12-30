@@ -1,0 +1,64 @@
+# luabot
+
+A scriptable Matrix bot built on [ragecore](https://github.com/dknr/ragecore).
+All application logic lives in Lua scripts (`scripts/*.lua`); the Go side
+exposes only generic primitives — no feature-specific functionality.
+
+## Go API (generic only)
+
+- `on_message(fn)` / `on_event(fn)` — register handlers. `evt` is a table:
+  `{type, room_id, sender, id, body, formatted_body, state_key, membership}`
+  (`membership` is set for `m.room.member` events, e.g. `"invite"`).
+- `bot.reply(evt, opts)` — threaded reply. `opts`: `body`, `formatted_body`,
+  `format` (`"html"`), `msg_type` (`"text"`, `"notice"`, `"emote"`).
+- `bot.send(room_id, text | opts)`, `bot.react(room_id, event_id, emoji)`,
+  `bot.join(room_id)`. `bot.user_id` is the bot's own user ID.
+- `http.get(url, opts)` → `{status, final_url, body, headers}` or `nil, err`.
+  `opts`: `timeout` (seconds, default 10), `max_bytes` (default 5 MiB),
+  `allow_hosts` (redirects leaving the list are rejected), `headers`.
+- `url.parse(s)` → `{scheme, host, hostname, port, path, query, fragment}`
+  (`query` maps keys to arrays of values); `url.build(parts)` → string.
+- `json.encode(v)`, `json.decode(s)`.
+- `log.debug/info/warn/error(...)`.
+
+Standard libraries: base, `string`, `table`, `math` only — no `os`/`io`/`debug`.
+Scripts are loaded text-only and run protected; a failing handler is logged
+and never crashes the sync loop. Each `.lua` file gets its own Lua state.
+**SIGHUP reloads all scripts** (a failed reload keeps the running set).
+
+⚠️ Shopify/go-lua's `string` library has **no pattern matching**
+(`gmatch`/`gsub`/`match` unimplemented; `find` is plain-only). Scripts must
+scan with `string.find(..., true)` and `string.sub`. See `scripts/linkbot.lua`.
+
+## Ships with
+
+- `scripts/linkbot.lua` — link previews for `github.com` and `x.com`
+  (whitelist, tracking-param stripping, Open Graph fetch/render, all in Lua).
+- `scripts/ping.lua` — `!ping` → `pong` smoke test.
+- `scripts/join.lua` — accepts room invites only from users in the
+  `luabot.join.whitelist` config section (see below).
+
+## Build / run
+
+```sh
+make build   # go build -tags goolm -o luabot .
+make test
+./luabot -config config.json -scripts scripts
+```
+
+Config is the standard ragecore JSON (`homeserver`, `user`, `password`,
+optional `recovery_key`, `database`, `pickle_key`), plus an optional
+top-level `"luabot"` object mapping script filename stems to that
+script's config section, exposed to the script as the Lua global `config`
+(only its own section — never other scripts' sections or credentials):
+
+```json
+"luabot": { "join": { "whitelist": ["@dknr:caos.one"] } }
+```
+
+A missing section means an empty `config` table (fail-closed: `join.lua`
+joins nothing). See `config.json.example`. SIGHUP re-reads the `luabot`
+sections and reloads scripts; connection settings need a restart.
+A systemd unit is in `contrib/luabot.service`
+(binary `/usr/local/bin/luabot`, config `/etc/luabot/config.json`,
+scripts `/etc/luabot/scripts`, working dir `/var/lib/luabot`).

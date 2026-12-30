@@ -1,0 +1,108 @@
+package main
+
+import (
+	"context"
+
+	lua "github.com/Shopify/go-lua"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
+)
+
+// sendOpts is the parsed form of a bot.send / bot.reply opts table.
+type sendOpts struct {
+	body          string
+	formattedBody string
+	format        string // "html" or ""
+	msgType       string // "text", "notice", "emote"
+}
+
+func parseSendOpts(l *lua.State, index int) sendOpts {
+	var o sendOpts
+	o.msgType = "text"
+	o.body, _ = getStringField(l, index, "body")
+	o.formattedBody, _ = getStringField(l, index, "formatted_body")
+	o.format, _ = getStringField(l, index, "format")
+	if mt, ok := getStringField(l, index, "msg_type"); ok && mt != "" {
+		o.msgType = mt
+	}
+	return o
+}
+
+func (o sendOpts) toContent() *event.MessageEventContent {
+	var mt event.MessageType
+	switch o.msgType {
+	case "notice":
+		mt = event.MsgNotice
+	case "emote":
+		mt = event.MsgEmote
+	default:
+		mt = event.MsgText
+	}
+	c := &event.MessageEventContent{MsgType: mt, Body: o.body}
+	if o.format == "html" && o.formattedBody != "" {
+		c.Format = event.FormatHTML
+		c.FormattedBody = o.formattedBody
+	}
+	return c
+}
+
+func (ss *scriptState) ctxOrBackground() context.Context {
+	if ss.ctx != nil {
+		return ss.ctx
+	}
+	return context.Background()
+}
+
+// bot.reply(evt, opts) sends a threaded reply to the event passed to the
+// handler. The original event is looked up by id from the dispatch registry.
+func (ss *scriptState) botReply(l *lua.State) int {
+	if !l.IsTable(1) || !l.IsTable(2) {
+		lua.Errorf(l, "bot.reply expects (event table, opts table)")
+	}
+	idStr, ok := getStringField(l, 1, "id")
+	if !ok {
+		lua.Errorf(l, "bot.reply: event table has no id")
+	}
+	orig, ok := ss.engine.lookup(id.EventID(idStr))
+	if !ok {
+		lua.Errorf(l, "bot.reply: unknown or expired event id %q", idStr)
+	}
+	content := parseSendOpts(l, 2).toContent()
+	content.SetReply(orig)
+	if _, err := ss.engine.bot.Client().SendMessageEvent(ss.ctxOrBackground(), orig.RoomID, event.EventMessage, content); err != nil {
+		lua.Errorf(l, "bot.reply: %v", err)
+	}
+	return 0
+}
+
+// bot.send(room_id, text | opts) sends a new message to a room.
+func (ss *scriptState) botSend(l *lua.State) int {
+	roomID := lua.CheckString(l, 1)
+	var o sendOpts
+	if l.IsTable(2) {
+		o = parseSendOpts(l, 2)
+	} else {
+		o = sendOpts{body: lua.CheckString(l, 2), msgType: "text"}
+	}
+	if _, err := ss.engine.bot.Client().SendMessageEvent(ss.ctxOrBackground(), id.RoomID(roomID), event.EventMessage, o.toContent()); err != nil {
+		lua.Errorf(l, "bot.send: %v", err)
+	}
+	return 0
+}
+
+// bot.join(room_id) joins a room (used to accept invites).
+func (ss *scriptState) botJoin(l *lua.State) int {
+	if _, err := ss.engine.bot.Client().JoinRoomByID(ss.ctxOrBackground(), id.RoomID(lua.CheckString(l, 1))); err != nil {
+		lua.Errorf(l, "bot.join: %v", err)
+	}
+	return 0
+}
+
+// bot.react(room_id, event_id, emoji) adds a reaction.
+func (ss *scriptState) botReact(l *lua.State) int {
+	if _, err := ss.engine.bot.Client().SendReaction(ss.ctxOrBackground(),
+		id.RoomID(lua.CheckString(l, 1)), id.EventID(lua.CheckString(l, 2)), lua.CheckString(l, 3)); err != nil {
+		lua.Errorf(l, "bot.react: %v", err)
+	}
+	return 0
+}

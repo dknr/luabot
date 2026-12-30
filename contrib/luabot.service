@@ -1,0 +1,25 @@
+[Unit]
+Description=luabot Matrix scriptable bot
+After=network.target
+
+[Service]
+Type=simple
+User=luabot
+Group=luabot
+WorkingDirectory=/var/lib/luabot
+ExecStart=/usr/local/bin/luabot -config /etc/luabot/config.json -scripts /etc/luabot/scripts
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=luabot
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/luabot
+
+[Install]
+WantedBy=multi-user.target
