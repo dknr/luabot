@@ -9,6 +9,7 @@ license="ISC"
 makedepends="go"
 pkgusers="luabot"
 pkggroups="luabot"
+install="$pkgname.pre-install"
 subpackages="$pkgname-openrc"
 
 # ragecore is a sibling Go module via a replace directive in go.mod
@@ -17,6 +18,7 @@ source="$pkgname-$pkgver.tar.gz::https://github.com/dknr/luabot/archive/v$pkgver
 	ragecore-$ragecore_ver.tar.gz::https://github.com/dknr/ragecore/archive/v$ragecore_ver.tar.gz
 	luabot.initd
 	luabot.confd
+	luabot.pre-install
 	"
 options="net" # Go modules
 
@@ -40,7 +42,7 @@ check() {
 
 package() {
 	install -Dm755 luabot "$pkgdir"/usr/bin/luabot
-	install -Dm644 "$srcdir"/luabot.initd "$pkgdir"/etc/init.d/luabot
+	install -Dm755 "$srcdir"/luabot.initd "$pkgdir"/etc/init.d/luabot
 	install -Dm644 "$srcdir"/luabot.confd "$pkgdir"/etc/conf.d/luabot
 
 	install -d -m775 -o luabot -g luabot \
@@ -51,4 +53,9 @@ package() {
 }
 
 sha512sums="
+1be039ae1c087d48023f7598ca66f465e35ecc3dbf7d63e1748cadbece785824c8fed15a0ae9a6eff34a6b09aabc87067320c00cf3c23831ce8a2db6c7d21332  luabot-0.1.0.tar.gz
+15daf4e784bf65d46140ea743aad67e56a3d2f14e012cd274df25fc64f7e535a5dd4bb9b95541cacefda95f6e3389683ff76bd93d33f4e54e6f7c396a20ab739  ragecore-1.0.0.tar.gz
+b06d3bcac69e3f836768aa14213de895db16a4e27331091b8afed8c7ec6a542866176c9db34aa21b07ea5931e0717090d6ff1c6c6b2d6baf4f0a109fb1533091  luabot.initd
+f689700ccdf886ef939c5b7f0ea355ffc568fbd43f553b5c64c0e83b01adb156c66ca17fbe15967d655029dd7bfd070093d4665a1fbf55c483f04959cf259f52  luabot.confd
+b0dcae4f22b3608e6fa58012020c39280deb21c98bc0d698b472843c364fa883325a1cc8f5a51ad284d04d27d6c945358fb54218ed111e5627272a7b778ad438  luabot.pre-install
 "
