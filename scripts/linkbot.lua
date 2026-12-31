@@ -443,11 +443,25 @@ local function prepare_image(image_url)
     log.debug("linkbot: image fetch failed for", image_url)
     return nil
   end
-  local dims = image.dimensions(resp.body)
+  -- Uploads are resized to an 800x800 fit box (no-op when already small),
+  -- so previews do not put multi-megabyte originals in the media store.
+  -- Dimensions are measured on the bytes actually uploaded.
+  local body, ctype = resp.body, nil
+  local resized, rtype = image.resize(resp.body, 800, 800)
+  if resized then body, ctype = resized, rtype end
+  local dims = image.dimensions(body)
   local w, h
   if dims then w, h = dims.width, dims.height end
-  local filename, ctype = image_name(image_url)
-  local mxc, err = bot.upload(resp.body, filename, ctype)
+  local filename
+  if ctype then
+    local ext = "jpg"
+    if ctype == "image/png" then ext = "png"
+    elseif ctype == "image/gif" then ext = "gif" end
+    filename = "image." .. ext
+  else
+    filename, ctype = image_name(image_url)
+  end
+  local mxc, err = bot.upload(body, filename, ctype)
   if not mxc then
     log.debug("linkbot: image upload failed:", err)
     return nil, nil, nil, w, h

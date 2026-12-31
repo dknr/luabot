@@ -17,7 +17,8 @@
         "max_history": 100,
         "history_timeout": "15m",
         "reasoning_effort": "low",
-        "max_tokens": 2048
+        "max_tokens": 2048,
+        "max_image_dimension": 1024
       },
       "gork": {
         "system_prompt": "You are gork, a witty troglodyte. Prefer brief, poignant responses.",

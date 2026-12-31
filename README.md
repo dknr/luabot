@@ -7,13 +7,16 @@ exposes only generic primitives — no feature-specific functionality.
 ## Go API (generic only)
 
 - `on_message(fn)` / `on_event(fn)` — register handlers. `evt` is a table:
-  `{type, room_id, sender, id, body, formatted_body, state_key, membership, timestamp}`
-  (`membership` is set for `m.room.member` events, e.g. `"invite"`; `timestamp` is milliseconds).
+  `{type, room_id, sender, id, body, formatted_body, state_key, membership, timestamp, msgtype, reply_to}`
+  (`membership` is set for `m.room.member` events, e.g. `"invite"`; `timestamp` is milliseconds; `reply_to` is the event ID of the replied-to/threaded message, or `""`).
 - `bot.reply(evt, opts)` — threaded reply. `opts`: `body`, `formatted_body`,
   `format` (`"html"`), `msg_type` (`"text"`, `"notice"`, `"emote"`).
 - `bot.send(room_id, text | opts)`, `bot.react(room_id, event_id, emoji)`,
   `bot.join(room_id)`. `bot.upload(data, filename, content_type)` → MXC URI
   and `bot.send_image(evt, mxc, filename, content_type)` for embedded images.
+  `bot.send` returns the sent event's ID. `bot.download(evt [, opts])` fetches
+  an event's media (decrypting encrypted `file` media) and returns
+  `data, content_type`.
   `bot.typing(room_id, on, timeout_sec)` sets the typing indicator.
   `bot.defer(fn [, evt])` runs `fn` later on the script's single worker
   (serialized with dispatch), so slow work doesn't stall the sync loop;
@@ -25,7 +28,8 @@ exposes only generic primitives — no feature-specific functionality.
   (redirects leaving the list are rejected), `headers`.
 - `url.parse(s)` → `{scheme, host, hostname, port, path, query, fragment}`
   (`query` maps keys to arrays of values); `url.build(parts)` → string.
-- `json.encode(v)`, `json.decode(s)`.
+- `json.encode(v)`, `json.decode(s)`. `base64.encode(data)` → standard base64.
+- `image.dimensions(data)` → `{width, height}`. `image.resize(data, max_width, max_height [, quality])` → fit-box scaled `data, content_type` (never upscales; original bytes returned when already in bounds).
 - `markdown.render(md)` → Matrix HTML (GFM).
 - `log.debug/info/warn/error(...)`.
 
@@ -48,6 +52,9 @@ scan with `string.find(..., true)` and `string.sub`. See `scripts/linkbot.lua`.
 - `scripts/gork.lua` — mention-driven chat against an OpenAI-compatible
   `/chat/completions` endpoint (`luabot.gork` config section: `llm` +
   `gork`), per-room history with inactivity timeout, markdown replies.
+  Also triggers on replies to its own messages and on `gork.trigger_words`,
+  and folds downloaded `m.image`/`m.file` media into history as multimodal
+  user turns (resized to `llm.max_image_dimension`, max 3 per room).
 
 ## Build / run
 

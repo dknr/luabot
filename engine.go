@@ -264,15 +264,26 @@ func (e *Engine) pushEventTable(l *lua.State, evt *event.Event) {
 		}
 	}
 	pushStringField(l, -1, "membership", membership)
-	body, formatted := "", ""
+	body, formatted, replyTo, msgtype := "", "", "", ""
 	if evt.Type == event.EventMessage {
 		if msg := evt.Content.AsMessage(); msg != nil {
 			body = msg.Body
 			formatted = msg.FormattedBody
+			msgtype = string(msg.MsgType)
+			if msg.RelatesTo != nil {
+				switch {
+				case msg.RelatesTo.InReplyTo != nil && msg.RelatesTo.InReplyTo.EventID != "":
+					replyTo = string(msg.RelatesTo.InReplyTo.EventID)
+				case msg.RelatesTo.Type == event.RelThread || msg.RelatesTo.Type == "m.reply":
+					replyTo = string(msg.RelatesTo.EventID)
+				}
+			}
 		}
 	}
 	pushStringField(l, -1, "body", body)
 	pushStringField(l, -1, "formatted_body", formatted)
+	pushStringField(l, -1, "msgtype", msgtype)
+	pushStringField(l, -1, "reply_to", replyTo)
 	pushIntField(l, -1, "timestamp", int(evt.Timestamp))
 }
 
@@ -283,7 +294,7 @@ func (e *Engine) registerAPIs(ss *scriptState) {
 	l.CreateTable(0, 0) // parked bot.defer functions, keyed by serial
 	l.SetGlobal("_luabot_defer_fns")
 	// bot
-	l.CreateTable(0, 8)
+	l.CreateTable(0, 9)
 	lua.SetFunctions(l, []lua.RegistryFunction{
 		{Name: "reply", Function: ss.botReply},
 		{Name: "send", Function: ss.botSend},
@@ -293,6 +304,7 @@ func (e *Engine) registerAPIs(ss *scriptState) {
 		{Name: "send_image", Function: ss.botSendImage},
 		{Name: "typing", Function: ss.botTyping},
 		{Name: "defer", Function: ss.botDefer},
+		{Name: "download", Function: ss.botDownload},
 	}, 0)
 	userID := ""
 	if ss.engine.bot != nil && ss.engine.bot.Client() != nil {
@@ -315,11 +327,18 @@ func (e *Engine) registerAPIs(ss *scriptState) {
 	}, 0)
 	l.SetGlobal("url")
 	// image
-	l.CreateTable(0, 1)
+	l.CreateTable(0, 2)
 	lua.SetFunctions(l, []lua.RegistryFunction{
 		{Name: "dimensions", Function: imageDimensions},
+		{Name: "resize", Function: imageResize},
 	}, 0)
 	l.SetGlobal("image")
+	// base64
+	l.CreateTable(0, 1)
+	lua.SetFunctions(l, []lua.RegistryFunction{
+		{Name: "encode", Function: base64Encode},
+	}, 0)
+	l.SetGlobal("base64")
 	// markdown
 	l.CreateTable(0, 1)
 	lua.SetFunctions(l, []lua.RegistryFunction{

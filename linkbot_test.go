@@ -105,6 +105,14 @@ func (s *stubBot) upload(l *lua.State) int {
 	return 1
 }
 
+// resize is an identity stub: return the input bytes as JPEG.
+func (s *stubBot) resize(l *lua.State) int {
+	data, _ := l.ToString(1)
+	l.PushString(data)
+	l.PushString("image/jpeg")
+	return 2
+}
+
 func (s *stubBot) dimensions(l *lua.State) int {
 	if s.dimsW <= 0 || s.dimsH <= 0 {
 		l.PushNil()
@@ -162,6 +170,7 @@ func TestLinkbotGitHubPreview(t *testing.T) {
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
+	overrideFn(ss.l, "image", "resize", botStub.resize)
 
 	evt := makeMessageEvent("check out https://github.com/foo/bar")
 	e.track(evt)
@@ -224,6 +233,7 @@ func TestLinkbotXPreview(t *testing.T) {
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
+	overrideFn(ss.l, "image", "resize", botStub.resize)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -271,6 +281,7 @@ func TestLinkbotNumericEntities(t *testing.T) {
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
+	overrideFn(ss.l, "image", "resize", botStub.resize)
 
 	evt := makeMessageEvent("https://x.com/user/status/1")
 	e.track(evt)
@@ -299,6 +310,7 @@ func TestLinkbotEmbedsImage(t *testing.T) {
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
+	overrideFn(ss.l, "image", "resize", botStub.resize)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -317,8 +329,10 @@ func TestLinkbotEmbedsImage(t *testing.T) {
 	if httpStub.calls != 2 {
 		t.Errorf("http.get calls = %d, want 2 (page + image)", httpStub.calls)
 	}
-	if len(botStub.uploads) != 1 || botStub.uploads[0].filename != "image.webp" || botStub.uploads[0].ctype != "image/webp" {
-		t.Errorf("uploads = %+v, want one image.webp image/webp", botStub.uploads)
+	// The filename follows the resized bytes' content type (stub reports
+	// image/jpeg), not the URL's .webp extension.
+	if len(botStub.uploads) != 1 || botStub.uploads[0].filename != "image.jpg" || botStub.uploads[0].ctype != "image/jpeg" {
+		t.Errorf("uploads = %+v, want one image.jpg image/jpeg", botStub.uploads)
 	}
 	if len(botStub.images) != 0 {
 		t.Errorf("bot.send_image calls = %d, want 0 (single message)", len(botStub.images))
@@ -345,6 +359,7 @@ func TestLinkbotYouTubePreview(t *testing.T) {
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
+	overrideFn(ss.l, "image", "resize", botStub.resize)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -387,6 +402,7 @@ func TestLinkbotInstagramPreview(t *testing.T) {
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
+	overrideFn(ss.l, "image", "resize", botStub.resize)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -420,6 +436,7 @@ func TestLinkbotSkipsDisallowed(t *testing.T) {
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
+	overrideFn(ss.l, "image", "resize", botStub.resize)
 
 	evt := makeMessageEvent("https://evil.com/payload")
 	e.track(evt)
@@ -442,6 +459,7 @@ func TestLinkbotXCleansTrackingParams(t *testing.T) {
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
+	overrideFn(ss.l, "image", "resize", botStub.resize)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -478,6 +496,7 @@ func TestLinkbotSkipsBadResponses(t *testing.T) {
 			overrideFn(ss.l, "bot", "upload", botStub.upload)
 			overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
 			overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
+			overrideFn(ss.l, "image", "resize", botStub.resize)
 
 			evt := makeMessageEvent("https://github.com/foo/bar")
 			e.track(evt)

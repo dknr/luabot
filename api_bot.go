@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"time"
 
 	lua "github.com/Shopify/go-lua"
@@ -77,7 +79,8 @@ func (ss *scriptState) botReply(l *lua.State) int {
 	return 0
 }
 
-// bot.send(room_id, text | opts) sends a new message to a room.
+// bot.send(room_id, text | opts) sends a new message to a room and
+// returns the sent event's ID.
 func (ss *scriptState) botSend(l *lua.State) int {
 	roomID := lua.CheckString(l, 1)
 	var o sendOpts
@@ -86,10 +89,91 @@ func (ss *scriptState) botSend(l *lua.State) int {
 	} else {
 		o = sendOpts{body: lua.CheckString(l, 2), msgType: "text"}
 	}
-	if _, err := ss.engine.bot.Client().SendMessageEvent(ss.ctxOrBackground(), id.RoomID(roomID), event.EventMessage, o.toContent()); err != nil {
+	resp, err := ss.engine.bot.Client().SendMessageEvent(ss.ctxOrBackground(), id.RoomID(roomID), event.EventMessage, o.toContent())
+	if err != nil {
 		lua.Errorf(l, "bot.send: %v", err)
 	}
-	return 0
+	l.PushString(string(resp.EventID))
+	return 1
+}
+
+// bot.download(evt [, opts]) -> data, content_type | nil, err
+// Downloads the media attached to evt (url, or the encrypted file field in
+// encrypted rooms, decrypted client-side). opts: max_bytes (default 5 MiB).
+// The content type is sniffed from the decrypted bytes.
+func (ss *scriptState) botDownload(l *lua.State) int {
+	if !l.IsTable(1) {
+		lua.Errorf(l, "bot.download expects (event table [, opts])")
+	}
+	idStr, ok := getStringField(l, 1, "id")
+	if !ok {
+		lua.Errorf(l, "bot.download: event table has no id")
+	}
+	orig, ok := ss.engine.lookup(id.EventID(idStr))
+	if !ok {
+		lua.Errorf(l, "bot.download: unknown or expired event id %q", idStr)
+	}
+	content := orig.Content.AsMessage()
+	if content == nil {
+		l.PushNil()
+		l.PushString("event is not a message")
+		return 2
+	}
+	mediaURL := content.URL
+	if mediaURL == "" && content.File != nil {
+		mediaURL = content.File.URL
+	}
+	if mediaURL == "" {
+		l.PushNil()
+		l.PushString("no media URL in event")
+		return 2
+	}
+	resolved, err := mediaURL.Parse()
+	if err != nil {
+		l.PushNil()
+		l.PushString(err.Error())
+		return 2
+	}
+	maxBytes := int64(defaultMaxBody)
+	if !l.IsNoneOrNil(2) {
+		if !l.IsTable(2) {
+			lua.Errorf(l, "bot.download: opts must be a table")
+		}
+		if mb, ok := getNumberField(l, 2, "max_bytes"); ok && mb > 0 {
+			maxBytes = int64(mb)
+		}
+	}
+	resp, err := ss.engine.bot.Client().Download(ss.ctxOrBackground(), resolved)
+	if err != nil {
+		l.PushNil()
+		l.PushString(err.Error())
+		return 2
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		l.PushNil()
+		l.PushString(err.Error())
+		return 2
+	}
+	if int64(len(raw)) > maxBytes {
+		l.PushNil()
+		l.PushString("media exceeds max_bytes")
+		return 2
+	}
+	data := raw
+	if content.File != nil {
+		dec, err := content.File.Decrypt(raw)
+		if err != nil {
+			l.PushNil()
+			l.PushString(err.Error())
+			return 2
+		}
+		data = dec
+	}
+	l.PushString(string(data))
+	l.PushString(http.DetectContentType(data))
+	return 2
 }
 
 // bot.join(room_id) joins a room (used to accept invites).
