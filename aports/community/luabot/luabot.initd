@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+supervisor=supervise-daemon
+
+name="luabot"
+description="Scriptable Matrix bot"
+
+: ${command_user:="luabot:luabot"}
+: ${config:="/etc/luabot/config.json"}
+: ${scripts:="/etc/luabot/scripts"}
+
+command="/usr/bin/luabot"
+command_args="-config $config -scripts $scripts $command_args"
+# The SQLite database is CWD-relative; keep it out of /.
+directory="/var/lib/luabot"
+
+depend() {
+	need net
+}
+
+start_pre() {
+	checkpath --directory --owner "$command_user" /var/lib/luabot
+	checkpath --directory --owner "$command_user" /etc/luabot
+	checkpath --directory --owner "$command_user" /etc/luabot/scripts
+}

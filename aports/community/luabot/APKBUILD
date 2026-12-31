@@ -1,0 +1,54 @@
+maintainer="David Knauer <dknr@caos.one>"
+pkgname=luabot
+pkgver=0.1.0
+pkgrel=0
+pkgdesc="Scriptable Matrix bot"
+url="https://github.com/dknr/luabot"
+arch="all"
+license="ISC"
+makedepends="go"
+pkgusers="luabot"
+pkggroups="luabot"
+subpackages="$pkgname-openrc"
+
+# ragecore is a sibling Go module via a replace directive in go.mod
+ragecore_ver=1.0.0
+source="$pkgname-$pkgver.tar.gz::https://github.com/dknr/luabot/archive/v$pkgver.tar.gz
+	ragecore-$ragecore_ver.tar.gz::https://github.com/dknr/ragecore/archive/v$ragecore_ver.tar.gz
+	luabot.initd
+	luabot.confd
+	"
+options="net" # Go modules
+
+prepare() {
+	default_prepare
+
+	# Extract ragecore as a sibling of the luabot source tree so the
+	# replace directive in go.mod resolves without network access.
+	mkdir -p ../ragecore
+	tar -xzf "$srcdir"/ragecore-$ragecore_ver.tar.gz -C ../ragecore --strip-components=1
+}
+
+build() {
+	export CGO_ENABLED=0 # goolm is pure Go; keep the binary static
+	go build -tags goolm -trimpath -ldflags "-s -w" -o luabot .
+}
+
+check() {
+	go test -tags goolm ./...
+}
+
+package() {
+	install -Dm755 luabot "$pkgdir"/usr/bin/luabot
+	install -Dm644 "$srcdir"/luabot.initd "$pkgdir"/etc/init.d/luabot
+	install -Dm644 "$srcdir"/luabot.confd "$pkgdir"/etc/conf.d/luabot
+
+	install -d -m775 -o luabot -g luabot \
+		"$pkgdir"/etc/luabot/scripts \
+		"$pkgdir"/var/lib/luabot
+	install -Dm644 scripts/ping.lua "$pkgdir"/etc/luabot/scripts/ping.lua
+	install -Dm644 config.json.example "$pkgdir"/etc/luabot/config.json.example
+}
+
+sha512sums="
+"

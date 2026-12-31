@@ -1,0 +1,10 @@
+# Configuration for /etc/init.d/luabot
+
+# Location of configuration file
+config="/etc/luabot/config.json"
+
+# Directory containing .lua scripts
+scripts="/etc/luabot/scripts"
+
+# Extra arguments to be passed when starting luabot
+# command_args=""
