@@ -44,7 +44,7 @@ func (s *stubHTTP) get(l *lua.State) int {
 			l.Pop(1) // headers table
 		}
 	}
-	if strings.Contains(s.lastURL, ".png") || strings.Contains(s.lastURL, "pbs.twimg") || strings.Contains(s.lastURL, "i.ytimg.com") {
+	if strings.Contains(s.lastURL, ".png") || strings.Contains(s.lastURL, "pbs.twimg") || strings.Contains(s.lastURL, "i.ytimg.com") || strings.Contains(s.lastURL, "cdninstagram.com") {
 		// Image fetch: return fake bytes so prepare_image can upload them.
 		l.CreateTable(0, 4)
 		pushIntField(l, -1, "status", 200)
@@ -345,6 +345,46 @@ func TestLinkbotYouTubePreview(t *testing.T) {
 	}
 	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded" width="284" height="160">`) {
 		t.Errorf("formatted_body missing embedded thumbnail: %q", botStub.lastFormatted)
+	}
+	if len(botStub.uploads) != 1 || botStub.uploads[0].filename != "image.jpg" {
+		t.Errorf("uploads = %+v, want one image.jpg", botStub.uploads)
+	}
+}
+
+const igFixture = `<html><head>
+<meta property="og:title" content="Inpreda Motofoni on Instagram" />
+<meta property="og:image" content="https://scontent-phx1-1.cdninstagram.com/v/t51.71878-15/491422398_911004754430561_8907700495730678352_n.jpg?stp=c0.624.1080.240a_cmp1_dst-jpg_e35_s400x320_tt6&amp;_nc_cat=110&amp;oh=00_AQbgEQhTJ_IkJh2wQbfGwP8AjwihU1Y-28VVeh33DM7I4w&amp;oe=6B3B6D43" />
+<meta property="og:url" content="https://www.instagram.com/motofoni/reel/CiF2gszIIRl/" />
+<meta property="og:description" content="BMW R1200GS /Adv accessories" />
+</head></html>`
+
+func TestLinkbotInstagramPreview(t *testing.T) {
+	e := testEngine()
+	ss := loadLinkbot(t, e)
+	link := "https://www.instagram.com/motofoni/reel/CiF2gszIIRl/"
+	httpStub := &stubHTTP{status: 200, finalURL: link, body: igFixture}
+	botStub := &stubBot{uploadOK: true}
+	overrideFn(ss.l, "http", "get", httpStub.get)
+	overrideFn(ss.l, "bot", "reply", botStub.reply)
+	overrideFn(ss.l, "bot", "upload", botStub.upload)
+	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+
+	evt := makeMessageEvent(link)
+	e.track(evt)
+	e.dispatch(ss, "_message_handlers", context.Background(), evt)
+	e.untrack(evt)
+
+	if botStub.calls != 1 {
+		t.Fatalf("bot.reply calls = %d, want 1", botStub.calls)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<a href="https://www.instagram.com/motofoni/reel/CiF2gszIIRl/">Inpreda Motofoni on Instagram</a>`) {
+		t.Errorf("formatted_body missing title link: %q", botStub.lastFormatted)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<blockquote>BMW R1200GS /Adv accessories</blockquote>`) {
+		t.Errorf("formatted_body missing caption: %q", botStub.lastFormatted)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded" height="160">`) {
+		t.Errorf("formatted_body missing embedded image: %q", botStub.lastFormatted)
 	}
 	if len(botStub.uploads) != 1 || botStub.uploads[0].filename != "image.jpg" {
 		t.Errorf("uploads = %+v, want one image.jpg", botStub.uploads)

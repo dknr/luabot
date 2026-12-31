@@ -6,7 +6,7 @@
 -- matching is unimplemented), so this script uses only plain string.find
 -- and string.sub scanning.
 
-local ALLOWED = { "github.com", "x.com", "youtube.com", "youtu.be" }
+local ALLOWED = { "github.com", "x.com", "youtube.com", "youtu.be", "instagram.com" }
 
 local TRACKING = {
   utm = true, utm_source = true, utm_medium = true, utm_campaign = true,
