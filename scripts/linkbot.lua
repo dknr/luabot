@@ -6,7 +6,7 @@
 -- matching is unimplemented), so this script uses only plain string.find
 -- and string.sub scanning.
 
-local ALLOWED = { "github.com", "x.com", "youtube.com", "youtu.be", "instagram.com" }
+local ALLOWED = { "github.com", "x.com", "youtube.com", "youtu.be", "instagram.com", "news.ycombinator.com" }
 
 local TRACKING = {
   utm = true, utm_source = true, utm_medium = true, utm_campaign = true,
@@ -235,6 +235,67 @@ local function extract_og(html)
   return meta
 end
 
+-- Hacker News item pages carry no og:* tags; the story lives in the
+-- first "athing submission" row. Pull title, external URL, site, score,
+-- author, timestamp, and comment count out of that markup. The first
+-- <span class="age" ...> in the document belongs to the submission
+-- (comments follow), so scanning from the titleline onward is enough.
+local function extract_hn(html)
+  local meta = {}
+  local anchor = '<span class="titleline"><a href="'
+  local s = html:find(anchor, 1, true)
+  if not s then return meta end
+  local pos = s + #anchor
+  local q = html:find('"', pos, true)
+  if not q then return meta end
+  local href = html:sub(pos, q - 1)
+  local gt = html:find('>', q, true)
+  if not gt then return meta end
+  local close = html:find('</a>', gt, true)
+  if not close then return meta end
+  local title = unescape(html:sub(gt + 1, close - 1))
+  if title ~= '' then meta.title = title end
+  if href:sub(1, 4) == 'http' then meta.url = href end
+
+  local function text_after(needle, start, close_tag)
+    local p = html:find(needle, start, true)
+    if not p then return nil end
+    local open = html:find('>', p, true)
+    if not open then return nil end
+    local c = html:find(close_tag, open, true)
+    if not c then return nil end
+    return html:sub(open + 1, c - 1)
+  end
+
+  local site = text_after('<span class="sitestr">', close, '</span>')
+  if site and site ~= '' then meta.site = site end
+  local score = text_after('<span class="score"', close, '</span>')
+  if score and score ~= '' then meta.score = score end
+  local author = text_after('by <a href="user?id=', close, '</a>')
+  if author and author ~= '' then meta.author = author end
+  local p = html:find('<span class="age" title="', close, true)
+  if p then
+    local start = p + #'<span class="age" title="'
+    local q2 = html:find('"', start, true)
+    if q2 then meta.published = html:sub(start, q2 - 1) end
+  end
+  local cpos = html:find('&nbsp;comments</a>', close, true)
+  if cpos then
+    local i = cpos - 1
+    while i >= 1 and html:sub(i, i) >= '0' and html:sub(i, i) <= '9' do i = i - 1 end
+    if i < cpos - 1 then meta.comments = tonumber(html:sub(i + 1, cpos - 1)) end
+  end
+
+  local bits = {}
+  if meta.site then bits[#bits + 1] = meta.site end
+  if meta.score then
+    bits[#bits + 1] = meta.score .. (meta.author and (' by ' .. meta.author) or '')
+  end
+  if meta.comments then bits[#bits + 1] = meta.comments .. ' comments' end
+  if #bits > 0 then meta.description = table.concat(bits, ' · ') end
+  return meta
+end
+
 local function fetch_og(link)
   -- X only serves og:* tags to recognized link-unfurler user agents; a
   -- generic bot UA gets the bare JS app shell with no metadata. The
@@ -261,7 +322,13 @@ local function fetch_og(link)
   if not final or not is_allowed(final.hostname) then
     return nil
   end
-  local meta = extract_og(resp.body)
+  local parsed = url.parse(link)
+  local meta
+  if parsed and parsed.hostname == "news.ycombinator.com" then
+    meta = extract_hn(resp.body)
+  else
+    meta = extract_og(resp.body)
+  end
   if not meta.url then meta.url = resp.final_url or link end
   meta.url = clean_url(meta.url)
   return meta

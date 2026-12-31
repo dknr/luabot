@@ -426,6 +426,46 @@ func TestLinkbotInstagramPreview(t *testing.T) {
 	}
 }
 
+const hnFixture = `<html><head><title>Show HN: Hacker News archive (47M+ items, 11.6GB) as Parquet, updated every 5m | Hacker News</title></head><body>
+<table class="fatitem" border="0"><tr class="athing submission" id="47378781">
+<td class="title"><span class="titleline"><a href="https://huggingface.co/datasets/open-index/hacker-news">Show HN: Hacker News archive (47M+ items, 11.6GB) as Parquet, updated every 5m</a><span class="sitebit comhead"> (<a href="from?site=huggingface.co"><span class="sitestr">huggingface.co</span></a>)</span></span></td></tr>
+<tr><td class="subtext"><span class="subline"><span class="score" id="score_47378781">408 points</span> by <a href="user?id=tamnd">tamnd</a> <span class="age" title="2026-03-14T17:12:03"><a href="item?id=47378781">9 months ago</a></span> | <a href="item?id=47378781">167&nbsp;comments</a></span></td></tr></table></body></html>`
+
+func TestLinkbotHackerNewsPreview(t *testing.T) {
+	e := testEngine()
+	ss := loadLinkbot(t, e)
+	link := "https://news.ycombinator.com/item?id=47378781"
+	httpStub := &stubHTTP{status: 200, finalURL: link, body: hnFixture}
+	botStub := &stubBot{}
+	overrideFn(ss.l, "http", "get", httpStub.get)
+	overrideFn(ss.l, "bot", "reply", botStub.reply)
+	overrideFn(ss.l, "bot", "upload", botStub.upload)
+	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
+	overrideFn(ss.l, "image", "resize", botStub.resize)
+
+	evt := makeMessageEvent(link)
+	e.track(evt)
+	e.dispatch(ss, "_message_handlers", context.Background(), evt)
+	e.untrack(evt)
+
+	if botStub.calls != 1 {
+		t.Fatalf("bot.reply calls = %d, want 1", botStub.calls)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<a href="https://huggingface.co/datasets/open-index/hacker-news">Show HN: Hacker News archive (47M+ items, 11.6GB) as Parquet, updated every 5m</a>`) {
+		t.Errorf("formatted_body missing title link: %q", botStub.lastFormatted)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<small>2026-03-14 10:12 MST</small>`) {
+		t.Errorf("formatted_body missing MST timestamp: %q", botStub.lastFormatted)
+	}
+	if !strings.Contains(botStub.lastFormatted, `<blockquote>huggingface.co · 408 points by tamnd · 167 comments</blockquote>`) {
+		t.Errorf("formatted_body missing score/author/comments: %q", botStub.lastFormatted)
+	}
+	if len(botStub.uploads) != 0 {
+		t.Errorf("HN previews should not embed an image, got %v", botStub.uploads)
+	}
+}
+
 func TestLinkbotSkipsDisallowed(t *testing.T) {
 	e := testEngine()
 	ss := loadLinkbot(t, e)
