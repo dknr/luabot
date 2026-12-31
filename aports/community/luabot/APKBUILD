@@ -1,7 +1,7 @@
 maintainer="David Knauer <dknr@caos.one>"
 pkgname=luabot
 pkgver=0.1.0
-pkgrel=0
+pkgrel=1
 pkgdesc="Scriptable Matrix bot"
 url="https://github.com/dknr/luabot"
 arch="all"
@@ -32,7 +32,9 @@ prepare() {
 }
 
 build() {
-	export CGO_ENABLED=0 # goolm is pure Go; keep the binary static
+	# CGO must stay enabled: go.mau.fi/util/dbutil/litestream registers
+	# the sqlite3-fk-wal driver only under //go:build cgo. build-base
+	# (always installed by abuild) provides gcc/musl-dev.
 	go build -tags goolm -trimpath -ldflags "-s -w" -o luabot .
 }
 
