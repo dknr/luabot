@@ -341,18 +341,18 @@ local function format_timestamp(s)
   return s
 end
 
--- Cap thumbnails at MAX_IMAGE_HEIGHT. When og:image dimensions are known,
--- scale down preserving aspect ratio; otherwise set only height (browsers
--- and clients use it as a max-height, keeping the natural aspect ratio).
-local MAX_IMAGE_HEIGHT = 160
+-- Fit thumbnails into a MAX_IMAGE_WIDTH x MAX_IMAGE_HEIGHT box, preserving
+-- aspect ratio and never upscaling. Without known dimensions, set only
+-- height (browsers/clients use it as a max-height, keeping natural ratio).
+local MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 400, 320
 
 local function image_tag(meta)
   local attrs = ' src="' .. escape_html(meta.image) .. '"'
   local w, h = meta.image_width, meta.image_height
   if w and h and w > 0 and h > 0 then
-    if h > MAX_IMAGE_HEIGHT then
-      w = math.floor(w * MAX_IMAGE_HEIGHT / h)
-      h = MAX_IMAGE_HEIGHT
+    local scale = math.min(MAX_IMAGE_WIDTH / w, MAX_IMAGE_HEIGHT / h)
+    if scale < 1 then
+      w, h = math.floor(w * scale), math.floor(h * scale)
     end
     attrs = attrs .. ' width="' .. w .. '" height="' .. h .. '"'
   else
@@ -429,9 +429,10 @@ local function image_name(raw)
   return "image." .. ext, ctype
 end
 
--- Fetch og:image and upload it to the homeserver. Returns mxc, filename,
--- content_type on success, or nil on failure (caller then falls back to a
--- hotlinked <img> in the preview).
+-- Fetch og:image, measure it, and upload it to the homeserver. Returns
+-- mxc, filename, content_type, width, height; mxc is nil when the upload
+-- fails (caller then falls back to a hotlinked <img>), but width/height
+-- are still returned when the fetch succeeded.
 local function prepare_image(image_url)
   local resp = http.get(image_url, {
     timeout = 10,
@@ -442,13 +443,16 @@ local function prepare_image(image_url)
     log.debug("linkbot: image fetch failed for", image_url)
     return nil
   end
+  local dims = image.dimensions(resp.body)
+  local w, h
+  if dims then w, h = dims.width, dims.height end
   local filename, ctype = image_name(image_url)
   local mxc, err = bot.upload(resp.body, filename, ctype)
   if not mxc then
     log.debug("linkbot: image upload failed:", err)
-    return nil
+    return nil, nil, nil, w, h
   end
-  return mxc, filename, ctype
+  return mxc, filename, ctype, w, h
 end
 
 on_message(function(evt)
@@ -457,7 +461,8 @@ on_message(function(evt)
   local meta = fetch_og(link)
   if not meta then return end
   if nonempty(meta.image) then
-    local mxc = prepare_image(meta.image)
+    local mxc, _, _, w, h = prepare_image(meta.image)
+    if w then meta.image_width, meta.image_height = w, h end
     if mxc then meta.image = mxc end -- embed inline via mxc://, one message
   end
   local body = plain_preview(meta)

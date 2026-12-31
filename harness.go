@@ -75,6 +75,25 @@ func (d *debugBot) sendImage(l *lua.State) int {
 	return 1
 }
 
+// post answers http.post with a canned chat completion, printing the request
+// body so the script's request shape can be inspected.
+func (d *debugBot) post(l *lua.State) int {
+	fmt.Printf("[http.post] url=%q body=%s\n", lua.CheckString(l, 1), lua.CheckString(l, 2))
+	l.CreateTable(0, 4)
+	pushIntField(l, -1, "status", 200)
+	pushStringField(l, -1, "final_url", lua.CheckString(l, 1))
+	pushStringField(l, -1, "body", `{"choices":[{"message":{"role":"assistant","content":"**grug** approves."}}]}`)
+	l.PushString("headers")
+	l.CreateTable(0, 0)
+	l.SetTable(-3)
+	return 1
+}
+
+func (d *debugBot) typing(l *lua.State) int {
+	fmt.Printf("[bot.typing] room=%q on=%v\n", lua.CheckString(l, 1), l.ToBoolean(2))
+	return 0
+}
+
 func (d *debugBot) join(l *lua.State) int {
 	room := id.RoomID(lua.CheckString(l, 1))
 	d.joins = append(d.joins, room)
@@ -105,6 +124,8 @@ func runDebugScript(path, message string) error {
 	overrideFn(ss.l, "bot", "join", debug.join)
 	overrideFn(ss.l, "bot", "upload", debug.upload)
 	overrideFn(ss.l, "bot", "send_image", debug.sendImage)
+	overrideFn(ss.l, "http", "post", debug.post)
+	overrideFn(ss.l, "bot", "typing", debug.typing)
 
 	evt := buildMessageEvent(message)
 	engine.track(evt)

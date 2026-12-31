@@ -78,9 +78,10 @@ type stubBot struct {
 	lastFormat    string
 	lastMsgType   string
 
-	uploadOK bool // false by default: prepare_image falls back to hotlink
-	uploads  []uploadCall
-	images   []imageCall
+	uploadOK     bool // false by default: prepare_image falls back to hotlink
+	dimsW, dimsH int  // image.dimensions result; 0 means undecodable
+	uploads      []uploadCall
+	images       []imageCall
 }
 
 type uploadCall struct {
@@ -101,6 +102,18 @@ func (s *stubBot) upload(l *lua.State) int {
 		return 2
 	}
 	l.PushString("mxc://example.org/embedded")
+	return 1
+}
+
+func (s *stubBot) dimensions(l *lua.State) int {
+	if s.dimsW <= 0 || s.dimsH <= 0 {
+		l.PushNil()
+		l.PushString("undecodable")
+		return 2
+	}
+	l.CreateTable(0, 2)
+	pushIntField(l, -1, "width", s.dimsW)
+	pushIntField(l, -1, "height", s.dimsH)
 	return 1
 }
 
@@ -148,6 +161,7 @@ func TestLinkbotGitHubPreview(t *testing.T) {
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
 
 	evt := makeMessageEvent("check out https://github.com/foo/bar")
 	e.track(evt)
@@ -173,7 +187,7 @@ func TestLinkbotGitHubPreview(t *testing.T) {
 	if !strings.Contains(botStub.lastFormatted, `<blockquote>A repo &amp; description</blockquote>`) {
 		t.Errorf("formatted_body missing blockquote: %q", botStub.lastFormatted)
 	}
-	if !strings.Contains(botStub.lastFormatted, `<img src="https://github.com/img.png" height="160">`) {
+	if !strings.Contains(botStub.lastFormatted, `<img src="https://github.com/img.png" height="320">`) {
 		t.Errorf("formatted_body missing og:image: %q", botStub.lastFormatted)
 	}
 	if got := httpStub.lastHeaders["User-Agent"]; got != "Discordbot/2.0" {
@@ -209,6 +223,7 @@ func TestLinkbotXPreview(t *testing.T) {
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -224,7 +239,7 @@ func TestLinkbotXPreview(t *testing.T) {
 	if !strings.Contains(botStub.lastFormatted, `<blockquote>&quot;No one is born hating another person because of the color of his skin or his background or his religion...&quot;</blockquote>`) {
 		t.Errorf("formatted_body missing tweet text blockquote: %q", botStub.lastFormatted)
 	}
-	if !strings.Contains(botStub.lastFormatted, `<img src="https://pbs.twimg.com/media/DHEXH7RV0AAUwKj?format=webp&amp;name=large" width="304" height="160">`) {
+	if !strings.Contains(botStub.lastFormatted, `<img src="https://pbs.twimg.com/media/DHEXH7RV0AAUwKj?format=webp&amp;name=large" width="400" height="210">`) {
 		t.Errorf("formatted_body missing og:image: %q", botStub.lastFormatted)
 	}
 	if !strings.Contains(botStub.lastBody, "No one is born hating") {
@@ -255,6 +270,7 @@ func TestLinkbotNumericEntities(t *testing.T) {
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
 
 	evt := makeMessageEvent("https://x.com/user/status/1")
 	e.track(evt)
@@ -277,11 +293,12 @@ func TestLinkbotEmbedsImage(t *testing.T) {
 	ss := loadLinkbot(t, e)
 	link := "https://x.com/BarackObama/status/896523232098078720?s=20&t=abc"
 	httpStub := &stubHTTP{status: 200, finalURL: link, body: xFixture}
-	botStub := &stubBot{uploadOK: true}
+	botStub := &stubBot{uploadOK: true, dimsW: 1200, dimsH: 630}
 	overrideFn(ss.l, "http", "get", httpStub.get)
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -291,7 +308,7 @@ func TestLinkbotEmbedsImage(t *testing.T) {
 	if botStub.calls != 1 {
 		t.Fatalf("bot.reply calls = %d, want 1", botStub.calls)
 	}
-	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded" width="304" height="160">`) {
+	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded" width="400" height="210">`) {
 		t.Errorf("formatted_body should embed the uploaded image inline: %q", botStub.lastFormatted)
 	}
 	if strings.Contains(botStub.lastFormatted, "pbs.twimg") {
@@ -327,6 +344,7 @@ func TestLinkbotYouTubePreview(t *testing.T) {
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -343,7 +361,7 @@ func TestLinkbotYouTubePreview(t *testing.T) {
 	if !strings.Contains(botStub.lastFormatted, `<small>2009-10-24 23:57 MST · 3:33</small>`) {
 		t.Errorf("formatted_body missing timestamp/duration line: %q", botStub.lastFormatted)
 	}
-	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded" width="284" height="160">`) {
+	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded" width="400" height="225">`) {
 		t.Errorf("formatted_body missing embedded thumbnail: %q", botStub.lastFormatted)
 	}
 	if len(botStub.uploads) != 1 || botStub.uploads[0].filename != "image.jpg" {
@@ -363,11 +381,12 @@ func TestLinkbotInstagramPreview(t *testing.T) {
 	ss := loadLinkbot(t, e)
 	link := "https://www.instagram.com/motofoni/reel/CiF2gszIIRl/"
 	httpStub := &stubHTTP{status: 200, finalURL: link, body: igFixture}
-	botStub := &stubBot{uploadOK: true}
+	botStub := &stubBot{uploadOK: true, dimsW: 400, dimsH: 500}
 	overrideFn(ss.l, "http", "get", httpStub.get)
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -383,7 +402,7 @@ func TestLinkbotInstagramPreview(t *testing.T) {
 	if !strings.Contains(botStub.lastFormatted, `<blockquote>BMW R1200GS /Adv accessories</blockquote>`) {
 		t.Errorf("formatted_body missing caption: %q", botStub.lastFormatted)
 	}
-	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded" height="160">`) {
+	if !strings.Contains(botStub.lastFormatted, `<img src="mxc://example.org/embedded" width="256" height="320">`) {
 		t.Errorf("formatted_body missing embedded image: %q", botStub.lastFormatted)
 	}
 	if len(botStub.uploads) != 1 || botStub.uploads[0].filename != "image.jpg" {
@@ -400,6 +419,7 @@ func TestLinkbotSkipsDisallowed(t *testing.T) {
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
 
 	evt := makeMessageEvent("https://evil.com/payload")
 	e.track(evt)
@@ -421,6 +441,7 @@ func TestLinkbotXCleansTrackingParams(t *testing.T) {
 	overrideFn(ss.l, "bot", "reply", botStub.reply)
 	overrideFn(ss.l, "bot", "upload", botStub.upload)
 	overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+	overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
 
 	evt := makeMessageEvent(link)
 	e.track(evt)
@@ -456,6 +477,7 @@ func TestLinkbotSkipsBadResponses(t *testing.T) {
 			overrideFn(ss.l, "bot", "reply", botStub.reply)
 			overrideFn(ss.l, "bot", "upload", botStub.upload)
 			overrideFn(ss.l, "bot", "send_image", botStub.sendImage)
+			overrideFn(ss.l, "image", "dimensions", botStub.dimensions)
 
 			evt := makeMessageEvent("https://github.com/foo/bar")
 			e.track(evt)

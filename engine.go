@@ -41,6 +41,9 @@ type scriptState struct {
 	l      *lua.State
 	mu     sync.Mutex // guards l and ctx
 	ctx    context.Context
+
+	jobs      chan deferredJob // lazily created by bot.defer; nil until first use
+	deferNext int              // serial for parked deferred functions
 }
 
 // Engine loads Lua scripts and dispatches Matrix events to them. The Go side
@@ -54,12 +57,13 @@ type Engine struct {
 	states       []*scriptState
 	scriptConfig map[string]map[string]interface{} // by script filename stem
 
-	eventsMu sync.Mutex
-	events   map[id.EventID]*event.Event // in-flight events, for bot.reply
+	eventsMu  sync.Mutex
+	events    map[id.EventID]*event.Event // in-flight events, for bot.reply
+	eventRefs map[id.EventID]int          // refcount: dispatch + bot.defer pins
 }
 
 func NewEngine(bot *ragecore.Bot, log zerolog.Logger) *Engine {
-	return &Engine{bot: bot, log: log, events: make(map[id.EventID]*event.Event), scriptConfig: make(map[string]map[string]interface{})}
+	return &Engine{bot: bot, log: log, events: make(map[id.EventID]*event.Event), eventRefs: make(map[id.EventID]int), scriptConfig: make(map[string]map[string]interface{})}
 }
 
 // SetScriptConfig replaces the per-script config sections. Scripts loaded
@@ -186,12 +190,20 @@ func (e *Engine) DispatchEvent(ctx context.Context, evt *event.Event) {
 func (e *Engine) track(evt *event.Event) {
 	e.eventsMu.Lock()
 	e.events[evt.ID] = evt
+	e.eventRefs[evt.ID]++
 	e.eventsMu.Unlock()
 }
 
+// untrack drops one reference; the event leaves the registry when the last
+// reference (dispatch, or a bot.defer pin) goes away.
 func (e *Engine) untrack(evt *event.Event) {
 	e.eventsMu.Lock()
-	delete(e.events, evt.ID)
+	if e.eventRefs[evt.ID] > 1 {
+		e.eventRefs[evt.ID]--
+	} else {
+		delete(e.eventRefs, evt.ID)
+		delete(e.events, evt.ID)
+	}
 	e.eventsMu.Unlock()
 }
 
@@ -261,14 +273,17 @@ func (e *Engine) pushEventTable(l *lua.State, evt *event.Event) {
 	}
 	pushStringField(l, -1, "body", body)
 	pushStringField(l, -1, "formatted_body", formatted)
+	pushIntField(l, -1, "timestamp", int(evt.Timestamp))
 }
 
 // registerAPIs installs the generic Go bindings on ss's state. Functions
 // capture ss so bot.* can use the dispatch context.
 func (e *Engine) registerAPIs(ss *scriptState) {
 	l := ss.l
+	l.CreateTable(0, 0) // parked bot.defer functions, keyed by serial
+	l.SetGlobal("_luabot_defer_fns")
 	// bot
-	l.CreateTable(0, 6)
+	l.CreateTable(0, 8)
 	lua.SetFunctions(l, []lua.RegistryFunction{
 		{Name: "reply", Function: ss.botReply},
 		{Name: "send", Function: ss.botSend},
@@ -276,6 +291,8 @@ func (e *Engine) registerAPIs(ss *scriptState) {
 		{Name: "join", Function: ss.botJoin},
 		{Name: "upload", Function: ss.botUpload},
 		{Name: "send_image", Function: ss.botSendImage},
+		{Name: "typing", Function: ss.botTyping},
+		{Name: "defer", Function: ss.botDefer},
 	}, 0)
 	userID := ""
 	if ss.engine.bot != nil && ss.engine.bot.Client() != nil {
@@ -284,8 +301,11 @@ func (e *Engine) registerAPIs(ss *scriptState) {
 	pushStringField(l, -1, "user_id", userID)
 	l.SetGlobal("bot")
 	// http
-	l.CreateTable(0, 1)
-	lua.SetFunctions(l, []lua.RegistryFunction{{Name: "get", Function: ss.httpGet}}, 0)
+	l.CreateTable(0, 2)
+	lua.SetFunctions(l, []lua.RegistryFunction{
+		{Name: "get", Function: ss.httpGet},
+		{Name: "post", Function: ss.httpPost},
+	}, 0)
 	l.SetGlobal("http")
 	// url
 	l.CreateTable(0, 2)
@@ -294,6 +314,18 @@ func (e *Engine) registerAPIs(ss *scriptState) {
 		{Name: "build", Function: urlBuild},
 	}, 0)
 	l.SetGlobal("url")
+	// image
+	l.CreateTable(0, 1)
+	lua.SetFunctions(l, []lua.RegistryFunction{
+		{Name: "dimensions", Function: imageDimensions},
+	}, 0)
+	l.SetGlobal("image")
+	// markdown
+	l.CreateTable(0, 1)
+	lua.SetFunctions(l, []lua.RegistryFunction{
+		{Name: "render", Function: markdownRender},
+	}, 0)
+	l.SetGlobal("markdown")
 	// json
 	l.CreateTable(0, 2)
 	lua.SetFunctions(l, []lua.RegistryFunction{

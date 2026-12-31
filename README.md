@@ -7,20 +7,26 @@ exposes only generic primitives — no feature-specific functionality.
 ## Go API (generic only)
 
 - `on_message(fn)` / `on_event(fn)` — register handlers. `evt` is a table:
-  `{type, room_id, sender, id, body, formatted_body, state_key, membership}`
-  (`membership` is set for `m.room.member` events, e.g. `"invite"`).
+  `{type, room_id, sender, id, body, formatted_body, state_key, membership, timestamp}`
+  (`membership` is set for `m.room.member` events, e.g. `"invite"`; `timestamp` is milliseconds).
 - `bot.reply(evt, opts)` — threaded reply. `opts`: `body`, `formatted_body`,
   `format` (`"html"`), `msg_type` (`"text"`, `"notice"`, `"emote"`).
 - `bot.send(room_id, text | opts)`, `bot.react(room_id, event_id, emoji)`,
   `bot.join(room_id)`. `bot.upload(data, filename, content_type)` → MXC URI
   and `bot.send_image(evt, mxc, filename, content_type)` for embedded images.
-  `bot.user_id` is the bot's own user ID.
-- `http.get(url, opts)` → `{status, final_url, body, headers}` or `nil, err`.
-  `opts`: `timeout` (seconds, default 10), `max_bytes` (default 5 MiB),
-  `allow_hosts` (redirects leaving the list are rejected), `headers`.
+  `bot.typing(room_id, on, timeout_sec)` sets the typing indicator.
+  `bot.defer(fn [, evt])` runs `fn` later on the script's single worker
+  (serialized with dispatch), so slow work doesn't stall the sync loop;
+  passing `evt` pins it until the job finishes. `bot.user_id` is the bot's
+  own user ID.
+- `http.get(url, opts)` and `http.post(url, body, opts)` →
+  `{status, final_url, body, headers}` or `nil, err`. `opts`: `timeout`
+  (seconds, default 10), `max_bytes` (default 5 MiB), `allow_hosts`
+  (redirects leaving the list are rejected), `headers`.
 - `url.parse(s)` → `{scheme, host, hostname, port, path, query, fragment}`
   (`query` maps keys to arrays of values); `url.build(parts)` → string.
 - `json.encode(v)`, `json.decode(s)`.
+- `markdown.render(md)` → Matrix HTML (GFM).
 - `log.debug/info/warn/error(...)`.
 
 Standard libraries: base, `string`, `table`, `math` only — no `os`/`io`/`debug`.
@@ -39,6 +45,9 @@ scan with `string.find(..., true)` and `string.sub`. See `scripts/linkbot.lua`.
 - `scripts/ping.lua` — `!ping` → `pong` smoke test.
 - `scripts/join.lua` — accepts room invites only from users in the
   `luabot.join.whitelist` config section (see below).
+- `scripts/gork.lua` — mention-driven chat against an OpenAI-compatible
+  `/chat/completions` endpoint (`luabot.gork` config section: `llm` +
+  `gork`), per-room history with inactivity timeout, markdown replies.
 
 ## Build / run
 

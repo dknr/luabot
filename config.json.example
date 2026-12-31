@@ -8,6 +8,21 @@
   "luabot": {
     "join": {
       "whitelist": ["@dknr:caos.one"]
+    },
+    "gork": {
+      "llm": {
+        "base_url": "http://localhost:8080/v1",
+        "api_key": "",
+        "model": "llama-3.2-3b-instruct",
+        "max_history": 100,
+        "history_timeout": "15m",
+        "reasoning_effort": "low",
+        "max_tokens": 2048
+      },
+      "gork": {
+        "system_prompt": "You are gork, a witty troglodyte. Prefer brief, poignant responses.",
+        "markdown": true
+      }
     }
   }
 }

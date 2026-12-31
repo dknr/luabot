@@ -6,6 +6,7 @@ require (
 	github.com/Shopify/go-lua v0.0.0-20261217191530-91a00493ef08
 	github.com/dknr/ragecore v1.0.0
 	github.com/rs/zerolog v1.35.1
+	golang.org/x/image v0.27.0
 	maunium.net/go/mautrix v0.31.0
 )
 
@@ -19,6 +20,7 @@ require (
 	github.com/tidwall/match v1.1.1 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect
 	github.com/tidwall/sjson v1.2.5 // indirect
+	github.com/yuin/goldmark v1.8.8 // indirect
 	go.mau.fi/util v0.10.1 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect

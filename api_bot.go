@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	lua "github.com/Shopify/go-lua"
 	"maunium.net/go/mautrix"
@@ -150,6 +151,21 @@ func (ss *scriptState) botSendImage(l *lua.State) int {
 	}
 	l.PushBoolean(true)
 	return 1
+}
+
+// bot.typing(room_id, on, timeout_sec) sets the typing indicator. timeout_sec
+// defaults to 30 when omitted.
+func (ss *scriptState) botTyping(l *lua.State) int {
+	roomID := id.RoomID(lua.CheckString(l, 1))
+	on := l.ToBoolean(2)
+	timeout := 30 * time.Second
+	if secs, ok := l.ToNumber(3); ok && secs > 0 {
+		timeout = time.Duration(secs * float64(time.Second))
+	}
+	if _, err := ss.engine.bot.Client().UserTyping(ss.ctxOrBackground(), roomID, on, timeout); err != nil {
+		lua.Errorf(l, "bot.typing: %v", err)
+	}
+	return 0
 }
 
 // bot.react(room_id, event_id, emoji) adds a reaction.
